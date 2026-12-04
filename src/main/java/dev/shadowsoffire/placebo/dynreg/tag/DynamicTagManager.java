@@ -62,6 +62,7 @@ public class DynamicTagManager extends SimplePreparableReloadListener<Map<Dynami
     protected void apply(Map<DynamicRegistry<?>, ScannedTags<?>> data, ResourceManager manager, ProfilerFiller profiler) {
         for (Map.Entry<DynamicRegistry<?>, ScannedTags<?>> entry : data.entrySet()) {
             DynamicRegistry<?> registry = entry.getKey();
+            if (!registry.acceptedServerReload()) continue;
             Map<Identifier, List<Identifier>> resolved = entry.getValue().resolve();
             registry.bindTags(resolved);
             if (!resolved.isEmpty()) {

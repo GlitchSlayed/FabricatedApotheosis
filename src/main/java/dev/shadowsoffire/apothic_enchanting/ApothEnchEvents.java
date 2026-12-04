@@ -116,10 +116,8 @@ public class ApothEnchEvents {
             InfusionRecipeCache.clear();
         });
 
-        ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> {
-            if (player.level().getServer() != null) {
-                InfusionRecipeCache.rebuildFromServer(player.level().getServer());
-            }
+        ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
+            if (success) InfusionRecipeCache.rebuildFromServer(server);
         });
     }
 

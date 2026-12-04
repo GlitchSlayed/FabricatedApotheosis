@@ -3,15 +3,19 @@ package dev.shadowsoffire.apothic_spawners;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import dev.shadowsoffire.apotheosis.config.ApotheosisConfig;
 import dev.shadowsoffire.apothic_spawners.block.ApothSpawnerTile;
 import dev.shadowsoffire.apothic_spawners.stats.SpawnerStats;
+import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.level.block.entity.BlockEntityTypes;
 
@@ -24,6 +28,10 @@ public class ApothicSpawners {
         SpawnerStats.bootstrap();
         ASObjects.bootstrap();
         ASConfig.load();
+
+        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> {
+            if (ApotheosisConfig.getServer().enableSpawners) entries.accept(Items.SPAWNER);
+        });
 
         BlockEntityTypes.MOB_SPAWNER.factory = ApothSpawnerTile::new;
 

@@ -1,5 +1,16 @@
 # Feature Parity Matrix — Apotheosis NeoForge (26.1.2) to Fabric (26.3)
 
+## December 2026 follow-up
+
+| Feature | Status | Verification |
+| --- | --- | --- |
+| First-join gem sync and creative books | Implemented | Bundled assets and tab declarations yield 154 Adventure entries and 19 Enchanting book types at defaults. A live remote join is pending. |
+| English and Spanish config, Enchanting names and Spawners | Implemented | Matched 202 config keys, all 52 Enchanting creative item names, 19 enchantment names and 89 Spawners strings in both locales. |
+| Server JSON reload and four optional combat formulas | Implemented | Exercised the formula evaluator independently. The patch includes Fabric tests for validation, rollback and draft isolation. |
+| Protection and Sharpness compatibility | Implemented | The mod definitions and Fabric tag removals applied to the 26.3 jar data permit Protection with each specialized protection and Sharpness with either Smite or Bane. All nine pairings checked. |
+| Workstation inventories | Implemented | The reader accepts vanilla sparse `Items` and NeoForge positional `stacks`. An isolated adapter test exercised repeat saves, missing IDs, slot conflicts and later recovery. |
+| Gem cases and enchantment libraries | Implemented | The reader retains unsupported records alongside recognized balances. Fabric regression fixtures cover missing IDs and opaque fields. Execution in the game runtime is pending. |
+
 ## 1. Overview & Status Key
 
 This matrix tracks the parity status of all subsystems across the Apotheosis ecosystem.
@@ -179,7 +190,7 @@ Status Definitions:
 | **Accessory Slot Bridge** | `verified` | Open extension point `ModifierSourceType` prevents duplicate attribute applications. Trinkets and Accessories have 0 published 26.3 releases (reported as deferred). `PotionCharmItem` falls back to inventory ticking when absent. | Audited in `ModifierSourceType.java` and `PotionCharmItem.java`; tests pass cleanly. |
 | **Tooltip Cooperation** | `verified` | Inline enchantment descriptions in `ApothEnchClient` controlled by `enableInlineEnchDescs` config toggle; yields automatically when standalone description mods (`enchdesc`, `idwtialsimmofg`, `enchantmentdescriptions`) are detected. | Tested in `ApothEnchClient` and `ApotheosisConfigScreen`. |
 | **Data Maps, Brewing & 26.3 Datapacks** | `verified` | `ApothDataMapsLoader` + `LootCategoryOverridesPayload`, 173 26.3 `minecraft:brewing` recipes, 26.3 `LootItemCondition` (`"type"`) + `EntityPredicate` updates, ordered `DynamicTagManager` dependency resolution, and atomic `DynamicRegistry` / `EnchantmentInfoLoader` reload guards. | Verified via `./gradlew test` (92/92 passing under `fabric-loader-junit`) and dedicated server boot (0 errors across all 13 dynamic registries, 10 gear-set tags, 6 loot modifiers, and 6 data map entries). |
-| **YACL Packaging (JiJ)** | `verified` | Nested YetAnotherConfigLib (YACL `3.9.6+26.3-fabric`) via Jar-in-Jar (`include`) in `build.gradle`. Bundled in `META-INF/jars/` unshaded with manifest and LGPL-3.0 license intact. | Verified via `build/libs/fabricated-apotheosis-1.0.0-alpha.5.jar`. |
+| **YACL Packaging (JiJ)** | `verified` | Nested YetAnotherConfigLib (YACL `3.9.6+26.3-fabric`) via Jar-in-Jar (`include`) in `build.gradle`. Bundled in `META-INF/jars/` unshaded with manifest and LGPL-3.0 license intact. | Verified via `build/libs/fabricated-apotheosis-1.0.0-alpha.6.jar`. |
 | **Config Audit & Remote Safety**| `verified` | Audited `ServerConfig` (schema v2, 55 validated/clamped options), `ClientConfig` (schema v2, 16 options including `attributesGuiAnchorPoint`, `enableEquipmentCompare`, `disableQuarkOnAffixItems`), and `AdventureConfig` (`DIM_WHITELIST` default `overworld`, `resolveTorchItem`) with unconditional module init + live `enable*` runtime gating, `syncModuleConfigs()`, join/reload packet broadcast, and 6-category YACL screen (`ApotheosisConfigScreen`). Enforced `.available(!isRemote)` on remote servers and cleared remote state on disconnect. | Tested in `ApotheosisConfigTest`, `ServerConfigTest`, `ClientConfigTest`, `CombatRulesTest`, and `SpawnerTests` (98/98 tests pass). |
 | **Upstream Commands, Tile Renderers & Tooltips** | `verified` | Added `ReforgingTableTileRenderer` (`HAMMER_MODEL`) and `AugmentingTableTileRenderer` (`STAR_CUBE_MODEL`) with unfiltered item-atlas `ExtraModelKey` baking, `CommonTooltipUtil.appendBossData`, `ApothicSpawnersCompat.applyStats`, `BONUS_STACK_ATTRIBUTE_MODIFIERS` + `/apotheosis add_bonus_modifier`, `/placebo` commands (`hand`, `serialize_loot_table`, `get_dimension_type`), and `EffectsInInventoryMixin` effect modifier tooltips. | Verified in `CombatRulesTest`, `AdventureTests`, `SpawnerTests`, dev client (OpenGL 4.6), and Prism `"26.3 testing"` (Vulkan 1.4.354). |
 

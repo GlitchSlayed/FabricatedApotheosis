@@ -38,6 +38,7 @@ import dev.shadowsoffire.apotheosis.net.BossSpawnPayload.BossSpawnData;
 import dev.shadowsoffire.apotheosis.socket.SocketHelper;
 import dev.shadowsoffire.apotheosis.socket.SocketTooltipComponent;
 import dev.shadowsoffire.apotheosis.socket.gem.GemInstance;
+import dev.shadowsoffire.apotheosis.socket.gem.GemRegistry;
 import dev.shadowsoffire.apotheosis.socket.gem.cutting.GemCuttingRecipeCache;
 import dev.shadowsoffire.apotheosis.socket.gem.cutting.GemCuttingScreen;
 import dev.shadowsoffire.apotheosis.socket.gem.storage.GemCaseScreen;
@@ -92,6 +93,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.inventory.tooltip.TooltipComponent;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item.TooltipContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -184,6 +186,9 @@ public class AdventureModuleClient {
             }
             return null;
         });
+
+        GemRegistry.INSTANCE.addCallback(() -> Minecraft.getInstance().execute(() ->
+            CreativeModeTabs.CACHED_PARAMETERS = null));
 
         // Bootstrap modifier source
         TierAugmentModifierSource.bootstrap();

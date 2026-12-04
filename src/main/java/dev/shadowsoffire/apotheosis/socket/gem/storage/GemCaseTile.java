@@ -36,6 +36,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NumericTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.util.ExtraCodecs;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
@@ -52,6 +55,8 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
     public static final int UPGRADE_MAT_SLOTS = 6;
 
     protected final Object2ObjectMap<DynamicHolder<Gem>, EnumMap<Purity, Integer>> gems = new Object2ObjectLinkedOpenHashMap<>();
+    @Nullable private Tag unreadGemRoot;
+    private CompoundTag retainedGemData = new CompoundTag();
     protected final Map<Identifier, CompoundTag> unresolvedGems = new HashMap<>();
     protected final Set<GemCaseMenu> activeContainers = new HashSet<>();
     protected final Storage<ItemVariant> itemHandler = new GemCaseStorage();
@@ -117,7 +122,9 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
     }
 
     public int getCount(DynamicHolder<Gem> gem, Purity purity) {
-        return this.getGems(gem).getOrDefault(purity, 0);
+        this.reconcileUnresolvedGems();
+        var counts = this.gems.get(gem);
+        return counts == null ? 0 : counts.getOrDefault(purity, 0);
     }
 
     public int getCount(Gem gem, Purity purity) {
@@ -128,10 +135,20 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
         return this.maxCount;
     }
 
+    boolean canStore(DynamicHolder<Gem> gem, Purity purity) {
+        if (unreadGemRoot != null) return false;
+        var raw = retainedGemData.get(gem.getId().toString());
+        return raw == null || (raw instanceof CompoundTag compound && !compound.contains(purity.getSerializedName()));
+    }
+
+    static boolean isStorableStack(ItemStack stack, UnsocketedGem gem) {
+        return gem.isValid() && ItemStack.isSameItemSameComponents(stack, gem.gem().get().toStack(gem.purity()));
+    }
+
     public void depositGem(ItemStack stack) {
         this.reconcileUnresolvedGems();
         dev.shadowsoffire.apotheosis.socket.gem.UnsocketedGem gem = dev.shadowsoffire.apotheosis.socket.gem.UnsocketedGem.of(stack);
-        if (!gem.isValid()) return;
+        if (!isStorableStack(stack, gem) || !canStore(gem.gem(), gem.purity())) return;
         EnumMap<Purity, Integer> map = this.getGems(gem.gem());
         int stored = map.getOrDefault(gem.purity(), 0);
         int inserted = (int) Math.min(stack.getCount(), this.maxCount - stored);
@@ -147,7 +164,8 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
     }
 
     public void setCount(DynamicHolder<Gem> gem, Purity purity, int count) {
-        count = Math.clamp(count, 0, this.maxCount);
+        if (!canStore(gem, purity)) return;
+        count = Math.clamp(count, 0, Math.max(this.maxCount, getCount(gem, purity)));
         this.getGems(gem).put(purity, count);
         this.setChanged();
         this.activeContainers.forEach(GemCaseMenu::onChanged);
@@ -171,7 +189,7 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
     @Nullable
     public GemUpgradeMatch getUpgradeMatch(DynamicHolder<Gem> holder, Purity purity) {
         EnumMap<Purity, Integer> map = this.gems.get(holder);
-        if (map == null) {
+        if (map == null || !holder.isBound() || !canStore(holder, purity)) {
             return null;
         }
         return GemUpgradeMatch.findMatch(this.level, purity, map, this.upgradeMats, this.maxCount);
@@ -179,24 +197,25 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
 
     public ItemStack extractGem(DynamicHolder<Gem> holder, Purity purity, int count) {
         EnumMap<Purity, Integer> map = this.gems.get(holder);
-        if (map == null) return ItemStack.EMPTY;
+        if (map == null || !holder.isBound()) return ItemStack.EMPTY;
         int current = map.getOrDefault(purity, 0);
         int toExtract = Math.min(count, current);
         if (toExtract <= 0) return ItemStack.EMPTY;
+        ItemStack stack = holder.get().toStack(purity);
+        if (stack.isEmpty()) return ItemStack.EMPTY;
+        stack.setCount(toExtract);
         map.put(purity, current - toExtract);
         this.setChanged();
         this.activeContainers.forEach(GemCaseMenu::onChanged);
         if (this.level != null && !this.level.isClientSide()) {
             VanillaPacketDispatcher.dispatchTEToNearbyPlayers(this);
         }
-        ItemStack stack = holder.get().toStack(purity);
-        stack.setCount(toExtract);
         return stack;
     }
 
     public boolean upgradeGem(DynamicHolder<Gem> holder, Purity purity) {
         EnumMap<Purity, Integer> map = this.gems.get(holder);
-        if (map == null) {
+        if (map == null || !holder.isBound() || !canStore(holder, purity)) {
             return false;
         }
         GemUpgradeMatch match = GemUpgradeMatch.findMatch(this.level, purity, map, this.upgradeMats, this.maxCount);
@@ -241,13 +260,20 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
 
     public void saveGemData(CompoundTag tag) {
         this.reconcileUnresolvedGems();
-        CompoundTag gems = new CompoundTag();
+        if (unreadGemRoot != null) {
+            tag.put("gems", unreadGemRoot.copy());
+            return;
+        }
+        CompoundTag gems = this.retainedGemData.copy();
         for (var entry : this.unresolvedGems.entrySet()) {
-            gems.put(entry.getKey().toString(), entry.getValue().copy());
+            String key = entry.getKey().toString();
+            gems.put(key, gems.getCompoundOrEmpty(key).merge(entry.getValue()));
         }
         for (DynamicHolder<Gem> gem : this.gems.keySet()) {
             EnumMap<Purity, Integer> map = this.gems.get(gem);
-            CompoundTag purityTag = new CompoundTag();
+            String key = gem.getId().toString();
+            if (map.values().stream().noneMatch(count -> count > 0)) continue;
+            CompoundTag purityTag = gems.getCompoundOrEmpty(key);
             for (Purity p : Purity.values()) {
                 int count = map.getOrDefault(p, 0);
                 if (count > 0) {
@@ -262,24 +288,25 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
     public void loadGemData(CompoundTag tag) {
         this.gems.clear();
         this.unresolvedGems.clear();
-        CompoundTag gems = tag.getCompoundOrEmpty("gems");
-        for (String key : gems.keySet()) {
-            Identifier res = Identifier.tryParse(key);
-            if (res == null) continue;
-            DynamicHolder<Gem> gem = GemRegistry.INSTANCE.holder(res);
-            CompoundTag purityTag = gems.getCompoundOrEmpty(key);
-            if (!gem.isBound()) {
-                this.unresolvedGems.put(res, purityTag.copy());
-                continue;
+        Tag saved = tag.get("gems");
+        this.unreadGemRoot = saved == null || saved instanceof CompoundTag ? null : saved.copy();
+        this.retainedGemData = tag.getCompoundOrEmpty("gems").copy();
+        for (String key : List.copyOf(retainedGemData.keySet())) {
+            Identifier id = Identifier.tryParse(key);
+            if (id == null || !id.toString().equals(key) || !(retainedGemData.get(key) instanceof CompoundTag raw)) continue;
+            CompoundTag known = new CompoundTag();
+            for (Purity p : Purity.values()) {
+                String name = p.getSerializedName();
+                if (!(raw.get(name) instanceof NumericTag number)) continue;
+                double value = number.doubleValue();
+                if (value < 0 || value > Integer.MAX_VALUE || value != (int) value) continue;
+                if (value > 0) known.putInt(name, (int) value);
+                raw.remove(name);
             }
-            if (!purityTag.isEmpty()) {
-                EnumMap<Purity, Integer> map = new EnumMap<>(Purity.class);
-                for (Purity p : Purity.values()) {
-                    map.put(p, purityTag.getIntOr(p.getSerializedName(), 0));
-                }
-                this.gems.put(gem, map);
-            }
+            if (raw.isEmpty()) retainedGemData.remove(key);
+            if (!known.isEmpty()) this.unresolvedGems.put(id, known);
         }
+        this.reconcileUnresolvedGems();
     }
 
     @Override
@@ -287,14 +314,14 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
         super.saveAdditional(output);
         CompoundTag gemTag = new CompoundTag();
         this.saveGemData(gemTag);
-        output.store("gems", CompoundTag.CODEC, gemTag.getCompoundOrEmpty("gems"));
+        output.store("gems", ExtraCodecs.NBT, gemTag.get("gems"));
         this.upgradeMats.save(output.child("upgrade_materials"));
     }
 
     @Override
     public void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        input.read("gems", CompoundTag.CODEC).ifPresent(gems -> {
+        input.read("gems", ExtraCodecs.NBT).ifPresent(gems -> {
             CompoundTag wrapper = new CompoundTag();
             wrapper.put("gems", gems);
             this.loadGemData(wrapper);
@@ -326,9 +353,9 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
         @Override
         public long insert(ItemVariant resource, long maxAmount, TransactionContext transaction) {
             if (maxAmount <= 0 || resource.isBlank()) return 0;
-            ItemStack stack = resource.toStack((int) Math.min(maxAmount, Integer.MAX_VALUE));
+            ItemStack stack = resource.toStack(1);
             UnsocketedGem gem = UnsocketedGem.of(stack);
-            if (!gem.isValid()) return 0;
+            if (!isStorableStack(stack, gem) || !canStore(gem.gem(), gem.purity())) return 0;
 
             EnumMap<Purity, Integer> map = GemCaseTile.this.getGems(gem.gem());
             int stored = map.getOrDefault(gem.purity(), 0);
@@ -345,7 +372,7 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
             if (maxAmount <= 0 || resource.isBlank()) return 0;
             ItemStack stack = resource.toStack(1);
             UnsocketedGem reqGem = UnsocketedGem.of(stack);
-            if (!reqGem.isValid()) return 0;
+            if (!isStorableStack(stack, reqGem)) return 0;
 
             EnumMap<Purity, Integer> map = GemCaseTile.this.getGems(reqGem.gem());
             int stored = map.getOrDefault(reqGem.purity(), 0);
@@ -374,14 +401,16 @@ public abstract class GemCaseTile extends BlockEntity implements TickingBlockEnt
 
         @Override
         protected void onFinalCommit() {
+            GemCaseTile.this.setChanged();
+            GemCaseTile.this.activeContainers.forEach(GemCaseMenu::onChanged);
             if (GemCaseTile.this.level != null && !GemCaseTile.this.level.isClientSide()) {
                 VanillaPacketDispatcher.dispatchTEToNearbyPlayers(GemCaseTile.this);
             }
-            GemCaseTile.this.setChanged();
         }
 
         @Override
         public Iterator<StorageView<ItemVariant>> iterator() {
+            GemCaseTile.this.reconcileUnresolvedGems();
             List<StorageView<ItemVariant>> views = new ArrayList<>();
             for (Object2ObjectMap.Entry<DynamicHolder<Gem>, EnumMap<Purity, Integer>> entry : GemCaseTile.this.gems.object2ObjectEntrySet()) {
                 DynamicHolder<Gem> gem = entry.getKey();

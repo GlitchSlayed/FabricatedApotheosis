@@ -1,5 +1,6 @@
 package dev.shadowsoffire.apotheosis.attributes.api;
 
+import dev.shadowsoffire.apotheosis.config.ApotheosisConfig;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
@@ -48,8 +49,9 @@ public class ALCombatRules {
      * @see #getDamageAfterProtection(LivingEntity, DamageSource, float, float)
      */
     public static float getProtDamageReduction(float protPoints) {
-        var cfg = dev.shadowsoffire.apotheosis.config.ApotheosisConfig.getServer();
-        return 1.0F - Math.min(cfg.protectionFactorPerPoint * protPoints, cfg.protectionMaxCap);
+        var cfg = ApotheosisConfig.getServer();
+        float standard = 1.0F - Math.min(cfg.protectionFactorPerPoint * protPoints, cfg.protectionMaxCap);
+        return cfg.protectionExpression == null ? standard : cfg.protectionExpression.evaluateOr(standard, protPoints);
     }
 
     /**
@@ -83,7 +85,7 @@ public class ALCombatRules {
         }
 
         if (armor <= 0) {
-            float negFactor = dev.shadowsoffire.apotheosis.config.ApotheosisConfig.getServer().negativeArmorFactor;
+            float negFactor = ApotheosisConfig.getServer().negativeArmorFactor;
             return amount + (negFactor * -armor * amount);
         }
 
@@ -106,7 +108,9 @@ public class ALCombatRules {
      * @return The A value, for use in {@link #getArmorDamageReduction(float, float, float)}
      */
     public static float getAValue(float damage) {
-        return damage < 20 ? 10.0F : 10.0F + (damage - 20.0F) / 2.0F;
+        float standard = damage < 20 ? 10.0F : 10.0F + (damage - 20.0F) / 2.0F;
+        var expression = ApotheosisConfig.getServer().armorAExpression;
+        return expression == null ? standard : expression.evaluateOr(standard, damage);
     }
 
     /**
@@ -118,7 +122,10 @@ public class ALCombatRules {
      */
     public static float getArmorDamageReduction(float damage, float armor, float toughness) {
         float a = getAValue(damage);
-        return a / (a + armor);
+        float standard = a / (a + armor);
+        if (!Float.isFinite(standard)) standard = 1F;
+        var expression = ApotheosisConfig.getServer().armorExpression;
+        return expression == null ? standard : expression.evaluateOr(standard, a, damage, armor, toughness);
     }
 
     /**
@@ -127,7 +134,9 @@ public class ALCombatRules {
      * A returned value of 1.0 will nullify enemy armor bypass. Max is 0.60 (60%).
      */
     public static float getBypassResistance(float damage, float armor, float toughness) {
-        var cfg = dev.shadowsoffire.apotheosis.config.ApotheosisConfig.getServer();
-        return Math.min(toughness * cfg.toughnessBypassResistPerPoint, cfg.toughnessMaxBypassResist);
+        var cfg = ApotheosisConfig.getServer();
+        float standard = Math.min(toughness * cfg.toughnessBypassResistPerPoint, cfg.toughnessMaxBypassResist);
+        return cfg.toughnessExpression == null ? standard
+            : Mth.clamp(cfg.toughnessExpression.evaluateOr(standard, damage, armor, toughness), 0F, 1F);
     }
 }

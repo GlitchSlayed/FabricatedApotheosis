@@ -39,6 +39,7 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.tags.EnchantmentTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -76,7 +77,10 @@ public class ApothEnchClient {
             context.client().execute(() -> handleStatsPayload(payload));
         });
         ClientPlayNetworking.registerGlobalReceiver(EnchantmentInfoPayload.TYPE, (payload, context) -> {
-            context.client().execute(() -> EnchantmentInfoLoader.applyClientSync(payload.infoMap()));
+            context.client().execute(() -> {
+                EnchantmentInfoLoader.applyClientSync(payload.infoMap());
+                CreativeModeTabs.CACHED_PARAMETERS = null;
+            });
         });
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {

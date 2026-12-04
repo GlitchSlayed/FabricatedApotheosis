@@ -77,7 +77,7 @@ cd FabricatedApotheosis
 ./gradlew build
 
 # The compiled distributable will be located at:
-# build/libs/fabricated-apotheosis-1.0.0-alpha.5.jar
+# build/libs/fabricated-apotheosis-1.0.0-alpha.6.jar
 ```
 
 ### Running Test Environments

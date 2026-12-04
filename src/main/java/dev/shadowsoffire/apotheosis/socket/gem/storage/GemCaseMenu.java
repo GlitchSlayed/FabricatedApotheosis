@@ -79,7 +79,7 @@ public class GemCaseMenu extends BlockEntityMenu<GemCaseTile> implements IButton
             public boolean mayPlace(ItemStack stack) {
                 if (!stack.is(Apoth.Items.GEM)) return false;
                 dev.shadowsoffire.apotheosis.socket.gem.UnsocketedGem gem = dev.shadowsoffire.apotheosis.socket.gem.UnsocketedGem.of(stack);
-                return gem.isValid() && GemCaseMenu.this.tile.getCount(gem.gem(), gem.purity()) < GemCaseMenu.this.tile.getMaxCount();
+                return GemCaseTile.isStorableStack(stack, gem) && GemCaseMenu.this.tile.canStore(gem.gem(), gem.purity()) && GemCaseMenu.this.tile.getCount(gem.gem(), gem.purity()) < GemCaseMenu.this.tile.getMaxCount();
             }
 
             @Override
@@ -90,7 +90,7 @@ public class GemCaseMenu extends BlockEntityMenu<GemCaseTile> implements IButton
             @Override
             public int getMaxStackSize(ItemStack stack) {
                 dev.shadowsoffire.apotheosis.socket.gem.UnsocketedGem gem = dev.shadowsoffire.apotheosis.socket.gem.UnsocketedGem.of(stack);
-                if (!gem.isValid()) return 0;
+                if (!GemCaseTile.isStorableStack(stack, gem) || !GemCaseMenu.this.tile.canStore(gem.gem(), gem.purity())) return 0;
                 int remaining = GemCaseMenu.this.tile.getMaxCount() - GemCaseMenu.this.tile.getCount(gem.gem(), gem.purity());
                 return Math.max(0, Math.min(super.getMaxStackSize(stack), remaining));
             }
@@ -181,7 +181,11 @@ public class GemCaseMenu extends BlockEntityMenu<GemCaseTile> implements IButton
     }
 
     public int getGemCount(Gem gem) {
-        int sum = 0;
+        return (int) Math.min(Integer.MAX_VALUE, getTotalGemCount(gem));
+    }
+
+    public long getTotalGemCount(Gem gem) {
+        long sum = 0;
         for (Purity p : Purity.ALL_PURITIES) {
             sum += this.tile.getCount(gem, p);
         }

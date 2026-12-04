@@ -14,7 +14,7 @@ import org.slf4j.Logger;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import com.mojang.serialization.Dynamic;
+import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 
 import dev.shadowsoffire.placebo.dynreg.DynamicRegistry;
@@ -34,6 +34,8 @@ import net.minecraft.util.DependencySorter;
  * dropped (matching vanilla). Missing required entries log an error and the tag is skipped.
  */
 public final class TagLoader<R> {
+
+    private static final Codec<List<TagEntry>> REMOVALS = TagEntry.CODEC.listOf();
 
     private final DynamicRegistry<R> registry;
     private final String directory;
@@ -58,17 +60,23 @@ public final class TagLoader<R> {
             for (Resource resource : entry.getValue()) {
                 try (Reader reader = resource.openAsReader()) {
                     JsonElement element = JsonParser.parseReader(reader);
-                    TagFile parsed = TagFile.CODEC.parse(new Dynamic<>(JsonOps.INSTANCE, element)).getOrThrow();
+                    TagFile parsed = TagFile.CODEC.parse(JsonOps.INSTANCE, element).getOrThrow();
                     List<EntryWithSource> entries = result.computeIfAbsent(id, k -> new ArrayList<>());
                     if (parsed.replace()) {
                         entries.clear();
                     }
                     String sourceId = resource.sourcePackId();
                     parsed.entries().forEach(e -> entries.add(new EntryWithSource(e, sourceId, false)));
-                    parsed.remove().forEach(e -> entries.add(new EntryWithSource(e, sourceId, true)));
+                    for (String key : List.of("remove", "fabric:remove")) {
+                        JsonElement remove = element.getAsJsonObject().get(key);
+                        if (remove != null) {
+                            REMOVALS.parse(JsonOps.INSTANCE, remove).getOrThrow()
+                                .forEach(e -> entries.add(new EntryWithSource(e, sourceId, true)));
+                        }
+                    }
                 }
                 catch (Exception ex) {
-                    this.logger.error("Couldn't read tag list {} from {} in pack {}", id, location, resource.sourcePackId(), ex);
+                    throw new IllegalStateException("Invalid tag " + id + " at " + location + " in " + resource.sourcePackId(), ex);
                 }
             }
         }
@@ -110,6 +118,7 @@ public final class TagLoader<R> {
                 this.logger.error(
                     "Couldn't load tag {}/{} due to missing references: {}",
                     this.directory, id, missing);
+                return;
             }
             resolved.put(id, List.copyOf(values));
         });
@@ -133,13 +142,7 @@ public final class TagLoader<R> {
          */
         boolean build(TagEntry.Lookup<Identifier> lookup, SequencedSet<Identifier> accumulator) {
             if (this.remove) {
-                if (this.entry.tag) {
-                    Collection<Identifier> contents = lookup.tag(this.entry.id);
-                    if (contents != null) contents.forEach(accumulator::remove);
-                }
-                else {
-                    accumulator.remove(this.entry.id);
-                }
+                this.entry.build(lookup, accumulator::remove);
                 return true;
             }
             return this.entry.build(lookup, (Consumer<Identifier>) accumulator::add);

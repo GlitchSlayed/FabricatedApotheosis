@@ -1,11 +1,22 @@
-# Handoff Report — `1.0.0-alpha.5` Port Completion, Client & Mixin Verification
+# Handoff Report — `1.0.0-alpha.6` Port Completion, Client & Mixin Verification
 
-- **Date**: 2026-11-18
+- **Date**: 2026-12-04
 - **Target Version**: Minecraft 26.3 Fabric (Loom 1.17.21, Loader 0.19.5+, YACL 3.9.6, JEI 31.17.0.108, Jade 26.3.5+fabric)
-- **Primary Artifact**: `build/libs/fabricated-apotheosis-1.0.0-alpha.5.jar`
-- **Status**: **All 98/98 Mixin-Transformed Tests Passing; Server, OpenGL Dev & Vulkan Prism Client Verified (`1.0.0-alpha.5`).**
+- **Primary Artifact**: `build/libs/fabricated-apotheosis-1.0.0-alpha.6.jar`
+- **Status**: **All 108/108 Mixin-Transformed Tests Passing; Dedicated Server Boot Verified; Release JARs Built (`1.0.0-alpha.6`). Live dev-client and multiplayer checks for this patch remain pending.**
 
 ---
+
+## December 2026 patch verification
+
+1. With Java 25 and the pinned dependencies, `./gradlew --no-daemon test build` passed **108/108 tests** and produced `fabricated-apotheosis-1.0.0-alpha.6.jar` and `-sources.jar`. The uploaded source archive omits the local reference trees listed in `REFERENCE_INDEX.md`. The separate 26.3 client jar matches the SHA-256 in `REFERENCE_INDEX.md`. Bytecode inspection covered the workstation codec, typed block placement, symmetric enchantment checks and all 61 access-widener entries. Standalone tests exercised the four formulas, 160 overlapping config replacements, 600 reads, numbered backups and a failed replacement. A workstation test with registry and NBT adapters exercised repeated saves, missing items, capacity increases, conflicts and unknown fields. Two harness corrections were required: unkeyed synthetic enchantment holders stay deposit-eligible in memory but are not persisted, and the Adventure bootstrap restores `MAX_STACK_SIZE` when an earlier test class bound an empty component map. The Fabric persistence tests now execute in the game's test runtime.
+2. Join a dedicated server from a separate client with default packs and settings. Open Adventure on first join and count 154 entries, including 107 gem variants. Check for 19 top-level books in Apothic Enchanting, lower levels in search and one spawner in Tools & Utilities. Switch to Spanish and inspect their names.
+3. Change `upgradeSigilCost` in `config/apotheosis.json`, run `/reload` and reopen the connected client's config screen. Confirm the value updates and is read-only. Repeat with a malformed edit and check that the server retains the accepted value and leaves the file available for correction. Retry with a valid edit while the server is empty, then reconnect.
+4. In singleplayer, change an option, cancel and reopen the screen. Repeat with Save, then reset the option and save again. On a remote server, repeat with a client preference and check that the local server JSON stays unchanged.
+5. Stop the server and copy its entire world and config directories. Run the patched build on that copy with the same mods and datapacks. Record item counts and components in reforging, augmenting and salvaging tables, upgrade materials and gem counts in a case, and points and levels in an enchantment library. Break and replace the case and library, collect the table drops, save and restart twice. Compare the counts and inspect the logs for retained records. Keep the stopped original for rollback.
+6. On the copy, restart once with a malformed `apotheosis.json` after a successful load. Check that the last accepted settings are active and the malformed file still contains the original edit. Repair it and run `/reload`. A file declaring a future schema should stop startup and remain intact.
+
+The comparisons used the public 26.1 source for reforging inventories, gem storage, enchantment balances and combat calculations, plus the target Fabric API tag format. The exported source omits the locked upstream trees. Full comparison at every locked commit and the copied-world run remain pending. [Upstream reforging](https://github.com/Shadows-of-Fire/Apotheosis/blob/26.1/src/main/java/dev/shadowsoffire/apotheosis/affix/reforging/ReforgingTableTile.java) · [Gem case](https://github.com/Shadows-of-Fire/Apotheosis/blob/26.1/src/main/java/dev/shadowsoffire/apotheosis/socket/gem/storage/GemCaseTile.java) · [Enchantment library](https://github.com/Shadows-of-Fire/Apothic-Enchanting/blob/26.1/src/main/java/dev/shadowsoffire/apothic_enchanting/library/EnchLibraryTile.java) · [Fabric tag removals](https://github.com/FabricMC/fabric-api/blob/26.3/fabric-tag-api-v1/README.md)
 
 ## 1. Scope & Audit Resolution Summary
 
@@ -66,7 +77,7 @@ FabricatedApotheosis/
 │   ├── ARCHITECTURE.md
 │   ├── CLIENT_FEATURE_CHECKLIST.md
 │   ├── DAMAGE_PIPELINE.md
-│   ├── DECISIONS.md (ADRs 001 - 019)
+│   ├── DECISIONS.md (ADRs 001 - 022)
 │   ├── DEPENDENCY_MATRIX.md
 │   ├── ENCHANTING_INVENTORY.md
 │   ├── FEATURE_PARITY.md

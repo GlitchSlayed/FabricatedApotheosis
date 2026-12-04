@@ -1,12 +1,9 @@
 package dev.shadowsoffire.apothic_enchanting.library;
 
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.HashSet;
-import java.util.Map;
-import java.util.Optional;
+import java.util.Iterator;
 import java.util.Set;
-
-import com.mojang.serialization.Codec;
 
 import dev.shadowsoffire.apothic_enchanting.ApothicEnchanting;
 import dev.shadowsoffire.apothic_enchanting.Ench.Tiles;
@@ -20,7 +17,9 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.HolderLookup.RegistryLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.NumericTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.util.ExtraCodecs;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -34,8 +33,6 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
-import java.util.Collections;
-import java.util.Iterator;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
 import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
 import net.fabricmc.fabric.api.transfer.v1.storage.StorageView;
@@ -44,7 +41,8 @@ import net.fabricmc.fabric.api.transfer.v1.transaction.base.SnapshotParticipant;
 
 public abstract class EnchLibraryTile extends BlockEntity {
 
-    private static final Codec<Map<String, Integer>> POINTS_CODEC = Codec.unboundedMap(Codec.STRING, Codec.INT);
+    private Tag retainedPoints = new CompoundTag();
+    private Tag retainedLevels = new CompoundTag();
 
     protected final Object2IntMap<Holder<Enchantment>> points = new Object2IntOpenHashMap<>();
     protected final Object2IntMap<Holder<Enchantment>> maxLevels = new Object2IntOpenHashMap<>();
@@ -69,27 +67,35 @@ public abstract class EnchLibraryTile extends BlockEntity {
      * @param book An enchanted book
      */
     public void depositBook(ItemStack book) {
-        if (book.getItem() != Items.ENCHANTED_BOOK) return;
-        if (applyBookDeposit(book)) {
-            VanillaPacketDispatcher.dispatchTEToNearbyPlayers(this);
-            this.setChanged();
-        }
+        tryDepositBook(book);
+    }
+
+    boolean tryDepositBook(ItemStack book) {
+        if (!book.is(Items.ENCHANTED_BOOK) || !applyBookDeposit(book)) return false;
+        this.setChanged();
+        VanillaPacketDispatcher.dispatchTEToNearbyPlayers(this);
+        return true;
     }
 
     /**
      * Core deposit math, separated from the side effects so both the legacy {@link #depositBook}
-     * entry point and the transactional {@link EnchLibItemHandler#insert} path can share it.
-     * Mutates {@link #points} and {@link #maxLevels} in place; returns {@code true} if any changes
-     * were made (so callers know whether to fire the network dispatch / setChanged notification).
+     * entry point and the transactional {@link EnchLibStorage} path can share it.
+     * Returns whether the book was accepted. Upstream libraries consume valid books even at capacity.
      */
     private boolean applyBookDeposit(ItemStack book) {
         ItemEnchantments enchs = EnchantmentHelper.getEnchantmentsForCrafting(book);
-        if (enchs.isEmpty()) return false;
+        if (enchs.isEmpty() || !(retainedPoints instanceof CompoundTag rawPoints) || !(retainedLevels instanceof CompoundTag rawLevels)) return false;
+        for (var entry : enchs.entrySet()) {
+            var key = entry.getKey().unwrapKey();
+            if (key.isPresent() && (rawPoints.contains(key.get().identifier().toString())
+                    || rawLevels.contains(key.get().identifier().toString()))) return false;
+        }
         for (Object2IntMap.Entry<Holder<Enchantment>> e : enchs.entrySet()) {
-            int newPoints = Math.min(this.maxPoints, this.points.getInt(e.getKey()) + levelToPoints(e.getIntValue()));
-            if (newPoints < 0) newPoints = this.maxPoints;
-            this.points.put(e.getKey(), newPoints);
-            this.maxLevels.put(e.getKey(), Math.min(this.getEnchantmentCap(e.getKey()), Math.max(this.maxLevels.getInt(e.getKey()), e.getIntValue())));
+            int current = this.points.getInt(e.getKey());
+            long total = (long) current + levelToPoints(e.getIntValue());
+            this.points.put(e.getKey(), Math.max(current, (int) Math.min(this.maxPoints, total)));
+            int learned = Math.min(this.getEnchantmentCap(e.getKey()), e.getIntValue());
+            this.maxLevels.put(e.getKey(), Math.max(this.maxLevels.getInt(e.getKey()), learned));
         }
         return true;
     }
@@ -123,7 +129,7 @@ public abstract class EnchLibraryTile extends BlockEntity {
      * @return If this level of this enchantment can be extracted.
      */
     public boolean canExtract(Holder<Enchantment> ench, int level, int currentLevel) {
-        return this.getMax(ench) >= level && this.points.getInt(ench) >= levelToPoints(level) - levelToPoints(currentLevel);
+        return currentLevel >= 0 && level > currentLevel && this.getMax(ench) >= level && this.points.getInt(ench) >= levelToPoints(level) - levelToPoints(currentLevel);
     }
 
     /**
@@ -133,33 +139,37 @@ public abstract class EnchLibraryTile extends BlockEntity {
      * @return 2^(level - 1)
      */
     public static int levelToPoints(int level) {
-        return (int) Math.pow(2, level - 1);
+        if (level <= 0) return 0;
+        return level > 31 ? Integer.MAX_VALUE : 1 << (level - 1);
     }
 
-    private Map<String, Integer> toStringMap(Object2IntMap<Holder<Enchantment>> source, Object2IntMap<Identifier> unresolved) {
-        Map<String, Integer> out = new HashMap<>();
-        for (Object2IntMap.Entry<Identifier> e : unresolved.object2IntEntrySet()) {
-            out.put(e.getKey().toString(), e.getIntValue());
+    private Tag saveBalances(Object2IntMap<Holder<Enchantment>> known, Object2IntMap<Identifier> missing, Tag retained) {
+        if (!(retained instanceof CompoundTag compound)) return retained.copy();
+        CompoundTag tag = compound.copy();
+        for (var entry : missing.object2IntEntrySet()) tag.putInt(entry.getKey().toString(), entry.getIntValue());
+        for (var entry : known.object2IntEntrySet()) {
+            entry.getKey().unwrapKey().ifPresent(key -> tag.putInt(key.identifier().toString(), entry.getIntValue()));
         }
-        for (Object2IntMap.Entry<Holder<Enchantment>> e : source.object2IntEntrySet()) {
-            e.getKey().unwrapKey().ifPresent(k -> out.put(k.identifier().toString(), e.getIntValue()));
-        }
-        return out;
+        return tag;
     }
 
-    private void fromStringMap(Map<String, Integer> source, Object2IntMap<Holder<Enchantment>> target, Object2IntMap<Identifier> unresolved, RegistryLookup<Enchantment> lookup) {
-        target.clear();
-        unresolved.clear();
-        for (Map.Entry<String, Integer> e : source.entrySet()) {
-            Identifier id = Identifier.tryParse(e.getKey());
-            if (id == null) continue;
-            Optional<Holder.Reference<Enchantment>> ench = lookup.get(ResourceKey.create(Registries.ENCHANTMENT, id));
-            if (ench.isEmpty()) {
-                unresolved.put(id, e.getValue().intValue());
-                continue;
-            }
-            target.put(ench.get(), e.getValue().intValue());
+    private Tag loadBalances(Tag raw, Object2IntMap<Holder<Enchantment>> known,
+            Object2IntMap<Identifier> missing, RegistryLookup<Enchantment> lookup) {
+        known.clear();
+        missing.clear();
+        if (!(raw instanceof CompoundTag saved)) return raw.copy();
+        CompoundTag retained = saved.copy();
+        for (String key : saved.keySet()) {
+            Identifier id = Identifier.tryParse(key);
+            if (id == null || !id.toString().equals(key) || !(saved.get(key) instanceof NumericTag number)) continue;
+            double value = number.doubleValue();
+            if (value < 0 || value > Integer.MAX_VALUE || value != (int) value) continue;
+            var holder = lookup.get(ResourceKey.create(Registries.ENCHANTMENT, id));
+            if (holder.isPresent()) known.put(holder.get(), (int) value);
+            else missing.put(id, (int) value);
+            retained.remove(key);
         }
+        return retained;
     }
 
     public Object2IntMap<Identifier> getUnresolvedPoints() {
@@ -173,8 +183,8 @@ public abstract class EnchLibraryTile extends BlockEntity {
     @Override
     protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
-        output.store("points", POINTS_CODEC, toStringMap(this.points, this.unresolvedPoints));
-        output.store("levels", POINTS_CODEC, toStringMap(this.maxLevels, this.unresolvedLevels));
+        output.store("points", ExtraCodecs.NBT, saveBalances(this.points, this.unresolvedPoints, this.retainedPoints));
+        output.store("levels", ExtraCodecs.NBT, saveBalances(this.maxLevels, this.unresolvedLevels, this.retainedLevels));
     }
 
     @Override
@@ -182,8 +192,8 @@ public abstract class EnchLibraryTile extends BlockEntity {
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
         RegistryLookup<Enchantment> lookup = input.lookup().lookupOrThrow(Registries.ENCHANTMENT);
-        fromStringMap(input.read("points", POINTS_CODEC).orElse(Map.of()), this.points, this.unresolvedPoints, lookup);
-        fromStringMap(input.read("levels", POINTS_CODEC).orElse(Map.of()), this.maxLevels, this.unresolvedLevels, lookup);
+        this.retainedPoints = loadBalances(input.read("points", ExtraCodecs.NBT).orElseGet(CompoundTag::new), this.points, this.unresolvedPoints, lookup);
+        this.retainedLevels = loadBalances(input.read("levels", ExtraCodecs.NBT).orElseGet(CompoundTag::new), this.maxLevels, this.unresolvedLevels, lookup);
         // Invoked on both the chunk-sync path (via the default handleUpdateTag → loadWithComponents)
         // and the incremental packet path (ClientPacketListener.handleBlockEntityData → loadWithComponents).
         // activeContainers is empty during disk-load, so this is a no-op there.
@@ -193,8 +203,8 @@ public abstract class EnchLibraryTile extends BlockEntity {
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         CompoundTag tag = super.getUpdateTag(registries);
-        tag.put("points", POINTS_CODEC.encodeStart(NbtOps.INSTANCE, toStringMap(this.points, this.unresolvedPoints)).getOrThrow());
-        tag.put("levels", POINTS_CODEC.encodeStart(NbtOps.INSTANCE, toStringMap(this.maxLevels, this.unresolvedLevels)).getOrThrow());
+        tag.put("points", saveBalances(this.points, this.unresolvedPoints, this.retainedPoints));
+        tag.put("levels", saveBalances(this.maxLevels, this.unresolvedLevels, this.retainedLevels));
         return tag;
     }
 
@@ -249,8 +259,7 @@ public abstract class EnchLibraryTile extends BlockEntity {
             ItemEnchantments enchs = EnchantmentHelper.getEnchantmentsForCrafting(book);
             if (enchs.isEmpty()) return 0;
             updateSnapshots(transaction);
-            applyBookDeposit(book);
-            return 1;
+            return applyBookDeposit(book) ? 1 : 0;
         }
 
         @Override

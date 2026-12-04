@@ -85,7 +85,7 @@ public class ServerConfigTest {
     @Test
     public void testExpandedDefaultsAndValidation() {
         ServerConfig config = new ServerConfig();
-        assertEquals(2, config.schemaVersion);
+        assertEquals(ServerConfig.CURRENT_SCHEMA_VERSION, config.schemaVersion);
         assertEquals(java.util.List.of("minecraft:overworld"), config.generationDimensionWhitelist);
         assertEquals("minecraft:torch", config.torchItem);
         assertEquals(96.0F, config.bossAnnounceRange);

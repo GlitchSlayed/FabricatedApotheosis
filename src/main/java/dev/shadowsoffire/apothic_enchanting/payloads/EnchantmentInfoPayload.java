@@ -5,7 +5,6 @@ import java.util.Map;
 
 import dev.shadowsoffire.apothic_enchanting.ApothicEnchanting;
 import dev.shadowsoffire.apothic_enchanting.EnchantmentInfo;
-import dev.shadowsoffire.placebo.network.PayloadProvider;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -25,18 +24,5 @@ public record EnchantmentInfoPayload(Map<Identifier, EnchantmentInfo> infoMap) i
     @Override
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
-    }
-
-    public static class Provider implements PayloadProvider<EnchantmentInfoPayload> {
-
-        @Override
-        public Type<EnchantmentInfoPayload> getType() {
-            return TYPE;
-        }
-
-        @Override
-        public StreamCodec<? super RegistryFriendlyByteBuf, EnchantmentInfoPayload> getCodec() {
-            return CODEC;
-        }
     }
 }

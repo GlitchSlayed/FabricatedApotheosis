@@ -22,6 +22,7 @@ import dev.shadowsoffire.apothic_enchanting.ApothicEnchanting;
 import dev.shadowsoffire.apothic_enchanting.EnchantmentInfo;
 import dev.shadowsoffire.apothic_enchanting.payloads.EnchantmentInfoPayload;
 import dev.shadowsoffire.placebo.network.PayloadHelper;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
 import net.minecraft.core.Holder;
@@ -46,7 +47,7 @@ public class EnchantmentInfoLoader implements SimpleSynchronousResourceReloadLis
     public static final EnchantmentInfoLoader INSTANCE = new EnchantmentInfoLoader();
 
     public static void init() {
-        PayloadHelper.registerPayload(new EnchantmentInfoPayload.Provider());
+        PayloadTypeRegistry.clientboundPlay().register(EnchantmentInfoPayload.TYPE, EnchantmentInfoPayload.CODEC);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             syncToPlayer(handler.player);
         });

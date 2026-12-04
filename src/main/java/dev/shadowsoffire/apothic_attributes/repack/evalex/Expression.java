@@ -36,6 +36,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Stack;
 
 /**
@@ -862,29 +863,44 @@ public class Expression {
 	 * @return The result of the expression.
 	 */
 	public BigDecimal eval() {
+		return this.evaluate(Set.of());
+	}
 
+	/** Check the expression with unknown runtime inputs. Constant subexpressions are evaluated normally. */
+	public void validate(String... inputs) {
+		for (String input : inputs) this.variables.putIfAbsent(input, BigDecimal.ZERO);
+		BigDecimal result = this.evaluate(Set.of(inputs));
+		if (result != null && !Float.isFinite(result.floatValue())) throw new ArithmeticException("Non-finite formula result");
+	}
+
+	private BigDecimal evaluate(Set<String> unknowns) {
 		Stack<BigDecimal> stack = new Stack<>();
 
 		for (String token : this.getRPN()) {
 			if (this.operators.containsKey(token)) {
 				BigDecimal v1 = stack.pop();
 				BigDecimal v2 = stack.pop();
-				stack.push(this.operators.get(token).eval(v2, v1));
+				if (!unknowns.isEmpty() && v1 != null && v1.signum() == 0 && ("/".equals(token) || "%".equals(token))) {
+					throw new ArithmeticException("Division by zero");
+				}
+				stack.push(v1 == null || v2 == null ? null : this.operators.get(token).eval(v2, v1));
 			} else if (this.variables.containsKey(token)) {
-				stack.push(this.variables.get(token).round(this.mc));
+				stack.push(unknowns.contains(token) ? null : this.variables.get(token).round(this.mc));
 			} else if (this.functions.containsKey(token.toUpperCase())) {
 				Function f = this.functions.get(token.toUpperCase());
 				ArrayList<BigDecimal> p = new ArrayList<>(f.getNumParams());
 				for (int i = 0; i < f.numParams; i++) {
 					p.add(0, stack.pop());
 				}
-				BigDecimal fResult = f.eval(p);
+				BigDecimal fResult = !unknowns.isEmpty() && p.contains(null) ? null : f.eval(p);
 				stack.push(fResult);
 			} else {
 				stack.push(new BigDecimal(token, this.mc));
 			}
 		}
-		return stack.pop().stripTrailingZeros();
+		if (stack.size() != 1) throw new ExpressionException("Expected exactly one expression result");
+		BigDecimal result = stack.pop();
+		return result == null ? null : result.stripTrailingZeros();
 	}
 
 	/**

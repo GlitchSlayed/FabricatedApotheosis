@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -16,13 +17,22 @@ import org.slf4j.LoggerFactory;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
+import dev.shadowsoffire.placebo.dynreg.DynRegPayloads;
 import dev.shadowsoffire.placebo.dynreg.DynamicHolder;
 import dev.shadowsoffire.placebo.dynreg.DynamicRegistry;
 import dev.shadowsoffire.placebo.dynreg.RegistrySerializer;
+import net.minecraft.core.HolderSet;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.codec.RegistryCodecs;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 
 public class DynamicRegistryTest {
 
@@ -43,6 +53,31 @@ public class DynamicRegistryTest {
         public void applyDirect(Map<Identifier, JsonElement> data) {
             this.apply(data, null, null);
         }
+    }
+
+    @Test
+    public void testRegistryBackedHolderSetSurvivesFirstSync() {
+        // GemClass uses this same holder-set codec for its loot categories.
+        var lookup = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var serializer = RegistrySerializer.synced(RegistryCodecs.holderSet(Registries.ITEM));
+        var registry = new DynamicRegistry<HolderSet<Item>>(LoggerFactory.getLogger("TestRegistry"),
+            Identifier.fromNamespaceAndPath("test", "holder_sets"), serializer) {
+            List<DynRegPayloads.Content> encode() {
+                return this.encodeSyncContents(lookup);
+            }
+        };
+        Identifier id = Identifier.fromNamespaceAndPath("test", "tools");
+        registry.registerForTesting(id, HolderSet.direct(Items.STICK.builtInRegistryHolder()));
+        var contents = registry.encode();
+        assertEquals(1, contents.size());
+        assertEquals(id, contents.getFirst().entryId());
+        registry.initClientSync();
+        registry.completeClientSync();
+        assertNull(registry.get(id));
+        registry.initClientSync();
+        registry.acceptClientContent(id, JsonParser.parseString(contents.getFirst().jsonString()));
+        registry.completeClientSync();
+        assertTrue(registry.get(id).contains(Items.STICK.builtInRegistryHolder()));
     }
 
     @Test
@@ -127,5 +162,31 @@ public class DynamicRegistryTest {
         assertEquals(0, registry.getEntries().size(), "Valid empty reload clears entries");
         assertFalse(holder1.isBound(), "Holder 1 must become unbound when removed from data pack");
         assertThrows(IllegalStateException.class, holder1::get, "Getting an unbound holder must throw");
+    }
+
+    @Test
+    public void failedClientBatchPreservesPreviousGenerationUntilRetry() {
+        var id = Identifier.fromNamespaceAndPath("test", "sync_entry");
+        TestRegistry registry = new TestRegistry(Identifier.fromNamespaceAndPath("test", "sync"));
+        TestItem old = new TestItem("previous", 5);
+        registry.registerForTesting(id, old);
+
+        var valid = new JsonObject();
+        valid.addProperty("name", "replacement");
+        valid.addProperty("value", 9);
+        registry.initClientSync();
+        registry.acceptClientContent(id, valid);
+        registry.acceptClientContent(Identifier.fromNamespaceAndPath("test", "broken"), new JsonObject());
+        registry.completeClientSync();
+        assertEquals(old, registry.get(id));
+
+        registry.initClientSync();
+        registry.acceptClientContent(id, valid);
+        registry.completeClientSync();
+        assertEquals(new TestItem("replacement", 9), registry.get(id));
+
+        registry.initClientSync();
+        registry.completeClientSync();
+        assertTrue(registry.getEntries().isEmpty());
     }
 }

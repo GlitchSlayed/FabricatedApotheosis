@@ -19,7 +19,7 @@ public final class InfusionRecipeCache {
 
     private InfusionRecipeCache() {}
 
-    /** Called from {@code ApothEnchEvents} on server start and data pack sync. */
+    /** Called from {@code ApothEnchEvents} on server start and successful data pack reload. */
     public static void rebuildFromServer(MinecraftServer server) {
         rebuildFromRecipes(server.getRecipeManager().getRecipes());
     }

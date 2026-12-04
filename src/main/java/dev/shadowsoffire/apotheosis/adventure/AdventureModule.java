@@ -58,7 +58,6 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.transfer.v1.item.ItemStorage;
 import net.minecraft.commands.Commands;
@@ -106,7 +105,8 @@ public class AdventureModule {
         RogueSpawnerRegistry.INSTANCE.registerToBus();
 
         AffixLootRegistry.INSTANCE.dependsOn(AffixRegistry.INSTANCE);
-        ExtraGemBonusRegistry.INSTANCE.dependsOn(GemRegistry.INSTANCE);
+        // Extras contain lazy gem IDs. Gems consume the extras when they build their bonus maps.
+        GemRegistry.INSTANCE.dependsOn(ExtraGemBonusRegistry.INSTANCE);
         InvaderRegistry.INSTANCE.dependsOn(AffixRegistry.INSTANCE).dependsOn(GearSetRegistry.INSTANCE);
         EliteRegistry.INSTANCE.dependsOn(AffixRegistry.INSTANCE).dependsOn(GearSetRegistry.INSTANCE);
 
@@ -215,14 +215,6 @@ public class AdventureModule {
                     aug.apply(player.level(), player);
                 }
                 ModAttachments.setData(player, Attachments.TIER_AUGMENTS_APPLIED, true);
-            }
-        });
-
-        // Re-sync AdventureConfig and ServerConfig on datapack reload (/reload)
-        ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> {
-            if (!joined) {
-                PayloadHelper.sendToPlayer(player, new dev.shadowsoffire.apotheosis.config.network.ApotheosisConfigPayload(dev.shadowsoffire.apotheosis.config.ApotheosisConfig.getLocalServer()));
-                PayloadHelper.sendToPlayer(player, new AdventureConfig.ConfigPayload());
             }
         });
 

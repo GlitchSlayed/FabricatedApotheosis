@@ -1,5 +1,13 @@
 # Project Status & Roadmap
 
+## December 4, 2026 follow-up
+
+The first-join registry encoder now uses the player's registry lookup. The default Adventure inventory contains 47 fixed entries and 107 gem variants across 21 definitions. Apothic Enchanting supplies 19 top-level books to its tab and every available level to search. Tools & Utilities includes the spawner when the module is enabled.
+
+The server reads `config/apotheosis.json` on a successful datapack reload and keeps the last accepted settings if the edit fails validation. The config screen uses editable drafts and English and Spanish labels. The server keeps a last-good settings file for recovery after a restart. A config draft detects conflicting server edits before saving.
+
+The persistence sweep covered workstation inventories, gem cases and enchantment libraries. Both workstation slot layouts are readable. Unavailable item definitions, unknown gem purities and unreadable enchantment balances survive a re-save. A slot conflict stays archived so a consumed item cannot reappear. Resource checks, standalone combat and filesystem tests, and workstation slot tests with test adapters passed. The supplied 26.3 jar matched the recorded checksum. `./gradlew --no-daemon test build` now passes **108/108 tests** and produces `fabricated-apotheosis-1.0.0-alpha.6.jar` plus `-sources.jar`. A dedicated-server boot reached `Done (0.321s)!` with no mod errors. Two test-harness corrections were needed: synthetic direct enchantment holders without registry keys remain deposit-eligible in memory (unkeyed holders are still skipped when saving), and the Adventure test bootstrap now restores `MAX_STACK_SIZE` when another test class bound an empty component map first. Live dev-client and multiplayer checks for this patch remain pending.
+
 ## 1. Project Milestones
 
 ### Milestone 1: Discovery, Architecture & Working Skeleton

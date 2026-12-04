@@ -1,6 +1,7 @@
 package dev.shadowsoffire.placebo.dynreg;
 
 import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -10,29 +11,28 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 import org.jetbrains.annotations.Nullable;
-
 import org.slf4j.Logger;
 
 import com.google.common.collect.ImmutableMap;
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import com.mojang.serialization.DataResult;
 import com.mojang.serialization.JsonOps;
 
 import dev.shadowsoffire.placebo.dynreg.tag.DynamicHolderSet;
 import dev.shadowsoffire.placebo.dynreg.tag.DynamicTagKey;
 import dev.shadowsoffire.placebo.network.PayloadHelper;
 import net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.FileToIdConverter;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
+import net.minecraft.util.DependencySorter;
 import net.minecraft.util.profiling.ProfilerFiller;
 
 /**
@@ -43,10 +43,9 @@ import net.minecraft.util.profiling.ProfilerFiller;
  *
  * @param <R> The element type.
  */
-public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<Map<Identifier, JsonElement>> implements IdentifiableResourceReloadListener {
+public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<Map<Identifier, JsonElement>> implements IdentifiableResourceReloadListener, DependencySorter.Entry<Identifier> {
 
     private static final Map<Identifier, DynamicRegistry<?>> ALL_REGISTRIES = new ConcurrentHashMap<>();
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     protected final Logger logger;
     protected final Identifier id;
@@ -62,6 +61,12 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
     protected final Map<Identifier, R> clientStaged = new ConcurrentHashMap<>();
     protected final Set<Identifier> dependencies = new java.util.concurrent.CopyOnWriteArraySet<>();
     protected volatile int prepareParseErrors = 0;
+    private boolean hasServerGeneration;
+    private boolean acceptedServerReload;
+
+    public boolean acceptedServerReload() {
+        return acceptedServerReload;
+    }
 
     public DynamicRegistry(Logger logger, Identifier id, RegistrySerializer<R> serializer) {
         this(logger, id, id.getPath(), serializer);
@@ -97,6 +102,14 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
     public Collection<Identifier> getFabricDependencies() {
         return Collections.unmodifiableCollection(this.dependencies);
     }
+
+    @Override
+    public void visitRequiredDependencies(Consumer<Identifier> visitor) {
+        dependencies.forEach(visitor);
+    }
+
+    @Override
+    public void visitOptionalDependencies(Consumer<Identifier> visitor) {}
 
     public void registerToBus() {
         registerRegistry(this);
@@ -329,7 +342,7 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
 
     @Override
     protected void apply(Map<Identifier, JsonElement> prepared, ResourceManager manager, ProfilerFiller profiler) {
-        this.beginReload(ReloadType.SERVER);
+        this.acceptedServerReload = false;
         this.logger.info("Applying dynamic registry '{}' ({} entries prepared)", this.id, prepared.size());
 
         Map<Identifier, R> staged = new HashMap<>();
@@ -341,21 +354,14 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
             Identifier entryId = entry.getKey();
             JsonElement json = entry.getValue();
 
-            DataResult<R> result = this.serializer.codec().parse(ops, json);
-            if (result.isError()) {
-                String errorMsg = "Error decoding element '" + entryId + "' in registry '" + this.id + "': " + result.error().get().message();
-                errors.add(errorMsg);
-                this.logger.error(errorMsg);
-            } else {
-                R value = result.getOrThrow();
-                try {
-                    this.validateItem(entryId, value);
-                    staged.put(entryId, value);
-                } catch (Exception e) {
-                    String errorMsg = "Validation failed for element '" + entryId + "' in registry '" + this.id + "': " + e.getMessage();
-                    errors.add(errorMsg);
-                    this.logger.error(errorMsg, e);
-                }
+            try {
+                R value = this.serializer.codec().parse(ops, json).getOrThrow();
+                this.validateItem(entryId, value);
+                staged.put(entryId, value);
+            } catch (RuntimeException ex) {
+                String message = "Invalid element '" + entryId + "' in registry '" + this.id + "': " + ex.getMessage();
+                errors.add(message);
+                this.logger.error(message, ex);
             }
         }
 
@@ -375,7 +381,7 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
         // Actionable validation error handling without partial corruption
         if (!errors.isEmpty() || parseErrors > 0) {
             this.logger.error("Dynamic registry '{}' encountered {} validation error(s) and {} parse error(s).", this.id, errors.size(), parseErrors);
-            if (!this.registry.isEmpty()) {
+            if (this.hasServerGeneration) {
                 this.logger.error("Preserving previous valid generation for registry '{}' ({} entries) due to reload errors.", this.id, this.registry.size());
                 return;
             }
@@ -386,8 +392,10 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
             this.logger.warn("Dynamic registry '{}': applying {} valid entries during initial load and logging diagnostics.", this.id, staged.size());
         }
 
-        // Commit atomically
+        // Only clear derived indexes once a replacement has passed validation.
+        this.beginReload(ReloadType.SERVER);
         this.commitReload(ImmutableMap.copyOf(staged));
+        this.acceptedServerReload = true;
     }
 
     protected void validateGeneration(Map<Identifier, R> staged, ReloadType type) {
@@ -422,6 +430,7 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
 
         this.onReload();
         this.onReload(reloadType);
+        if (reloadType == ReloadType.SERVER) this.hasServerGeneration = true;
         this.logger.info("Dynamic registry '{}' reload complete ({} entries active)", this.id, this.registry.size());
     }
 
@@ -449,13 +458,16 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
     public void syncToPlayer(ServerPlayer player) {
         if (!this.serializer.isSynced()) return;
 
+        List<DynRegPayloads.Content> contents;
+        try {
+            contents = this.encodeSyncContents(player.level().registryAccess());
+        } catch (RuntimeException ex) {
+            this.logger.error("Cannot sync registry '{}' to {}", this.id, player.getName().getString(), ex);
+            return;
+        }
         PayloadHelper.sendToPlayer(player, new DynRegPayloads.Start(this.id));
-        for (Map.Entry<Identifier, R> entry : this.registry.entrySet()) {
-            DataResult<JsonElement> encoded = this.serializer.codec().encodeStart(JsonOps.INSTANCE, entry.getValue());
-            if (encoded.isSuccess()) {
-                String jsonStr = GSON.toJson(encoded.getOrThrow());
-                PayloadHelper.sendToPlayer(player, new DynRegPayloads.Content(this.id, entry.getKey(), jsonStr));
-            }
+        for (var content : contents) {
+            PayloadHelper.sendToPlayer(player, content);
         }
         Map<Identifier, List<Identifier>> tagMap = new HashMap<>();
         for (Map.Entry<Identifier, DynamicHolderSet.Named<R>> entry : this.tags.entrySet()) {
@@ -470,9 +482,46 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
         PayloadHelper.sendToPlayer(player, new DynRegPayloads.End(this.id));
     }
 
+    protected List<DynRegPayloads.Content> encodeSyncContents(HolderLookup.Provider lookup) {
+        // A holder codec needs the same registry ownership information when writing as when reading.
+        var ops = lookup.createSerializationContext(JsonOps.INSTANCE);
+        List<DynRegPayloads.Content> contents = new ArrayList<>(this.registry.size());
+        for (var entry : this.registry.entrySet()) {
+            try {
+                String json = this.serializer.codec().encodeStart(ops, entry.getValue()).getOrThrow().toString();
+                if (json.getBytes(StandardCharsets.UTF_8).length > DynRegPayloads.Content.MAX_JSON_BYTES) {
+                    throw new IllegalArgumentException("Entry exceeds the sync payload size limit");
+                }
+                contents.add(new DynRegPayloads.Content(this.id, entry.getKey(), json));
+            } catch (RuntimeException ex) {
+                throw new IllegalArgumentException("Cannot encode " + entry.getKey() + " in registry " + this.id, ex);
+            }
+        }
+        return contents;
+    }
+
     private final Map<Identifier, List<Identifier>> clientStagedTags = new HashMap<>();
 
+    private boolean clientSyncFailed;
+
+    public synchronized void clearClientSession() {
+        if (!this.serializer.isSynced() || net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer() != null) return;
+        endSession(ReloadType.CLIENT);
+    }
+
+    synchronized void endSession(ReloadType type) {
+        this.initClientSync();
+        if (this.hasServerGeneration || !this.registry.isEmpty() || !this.tags.isEmpty()) {
+            this.beginReload(type);
+            this.commitReload(Map.of(), type);
+        }
+        this.hasServerGeneration = false;
+        this.acceptedServerReload = false;
+        this.prepareParseErrors = 0;
+    }
+
     public synchronized void initClientSync() {
+        this.clientSyncFailed = false;
         this.clientStaged.clear();
         this.clientStagedTags.clear();
     }
@@ -486,12 +535,17 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
         if (net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer() != null) {
             return;
         }
-        DataResult<R> result = this.serializer.codec().parse(this.createOps(), json);
-        if (result.isSuccess()) {
-            this.clientStaged.put(entryId, result.getOrThrow());
-        } else {
-            this.logger.error("Failed to decode client sync element '{}' in registry '{}': {}", entryId, this.id, result.error().get().message());
+        try {
+            R value = this.serializer.codec().parse(this.createOps(), json).getOrThrow();
+            this.clientStaged.put(entryId, value);
+        } catch (RuntimeException ex) {
+            rejectClientContent(entryId, ex);
         }
+    }
+
+    synchronized void rejectClientContent(Identifier entryId, RuntimeException error) {
+        this.clientSyncFailed = true;
+        this.logger.error("Keeping previous registry '{}': invalid synced entry '{}'", this.id, entryId, error);
     }
 
     public synchronized void completeClientSync() {
@@ -499,6 +553,19 @@ public abstract class DynamicRegistry<R> extends SimplePreparableReloadListener<
             this.clientStaged.clear();
             this.clientStagedTags.clear();
             this.logger.info("Integrated client sync preserved authoritative server registry for '{}'", this.id);
+            return;
+        }
+        if (!this.clientSyncFailed) {
+            try {
+                this.validateGeneration(this.clientStaged, ReloadType.CLIENT);
+            } catch (RuntimeException ex) {
+                this.logger.error("Keeping previous registry '{}': invalid synced generation", this.id, ex);
+                this.clientSyncFailed = true;
+            }
+        }
+        if (this.clientSyncFailed) {
+            this.clientStaged.clear();
+            this.clientStagedTags.clear();
             return;
         }
         this.beginReload(ReloadType.CLIENT);

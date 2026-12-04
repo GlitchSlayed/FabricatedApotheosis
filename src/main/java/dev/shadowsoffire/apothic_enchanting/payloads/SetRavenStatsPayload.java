@@ -41,6 +41,12 @@ public record SetRavenStatsPayload(int eterna, int quanta, int arcana) implement
         }
 
         @Override
+        public boolean isClientbound() { return false; }
+
+        @Override
+        public boolean isServerbound() { return true; }
+
+        @Override
         public void handleServer(SetRavenStatsPayload msg, ServerPlayer player) {
             if (player.containerMenu instanceof RavenEnchantmentMenu menu) {
                 menu.setPlayerStats(msg.eterna(), msg.quanta(), msg.arcana());

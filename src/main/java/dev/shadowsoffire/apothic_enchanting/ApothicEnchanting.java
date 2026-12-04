@@ -1,7 +1,9 @@
 package dev.shadowsoffire.apothic_enchanting;
 
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.collect.MapMaker;
 
 import dev.shadowsoffire.apothic_enchanting.PowerFunction.DefaultMinPowerFunction;
+import dev.shadowsoffire.apothic_enchanting.asm.EnchHooks;
 import dev.shadowsoffire.apothic_enchanting.objects.TomeItem;
 import dev.shadowsoffire.apothic_enchanting.payloads.CluePayload;
 import dev.shadowsoffire.apothic_enchanting.payloads.SetRavenStatsPayload;
@@ -24,15 +27,18 @@ import dev.shadowsoffire.placebo.network.PayloadHelper;
 import dev.shadowsoffire.placebo.payloads.ButtonClickPayload;
 import dev.shadowsoffire.placebo.util.PlaceboTaskQueue;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityType;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.item.CreativeModeTab.TabVisibility;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
@@ -83,8 +89,8 @@ public class ApothicEnchanting {
             context.modify(EntityTypes.PLAYER, (type, builder) -> builder.add(Ench.Attributes.MAX_ETERNA));
         });
 
-        PayloadHelper.registerPayload(new CluePayload.Provider());
-        PayloadHelper.registerPayload(new StatsPayload.Provider());
+        PayloadTypeRegistry.clientboundPlay().register(CluePayload.TYPE, CluePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(StatsPayload.TYPE, StatsPayload.CODEC);
         PayloadHelper.registerPayload(new SetRavenStatsPayload.Provider());
         PayloadHelper.registerPayload(new ButtonClickPayload.Provider());
 
@@ -146,17 +152,35 @@ public class ApothicEnchanting {
             entries.accept(Ench.Items.MUSIC_DISC_ETERNA.value());
             entries.accept(Ench.Items.MUSIC_DISC_QUANTA.value());
             entries.accept(Ench.Items.MUSIC_DISC_ARCANA.value());
+
+            var lookup = entries.getContext().holders().lookup(Registries.ENCHANTMENT);
+            if (lookup.isEmpty()) return;
+            var enchantments = lookup.get();
+            for (var key : List.of(Ench.Enchantments.BERSERKERS_FURY, Ench.Enchantments.CHAINSAW,
+                Ench.Enchantments.CHROMATIC, Ench.Enchantments.CRESCENDO_OF_BOLTS, Ench.Enchantments.BOON_OF_THE_EARTH,
+                Ench.Enchantments.ENDLESS_QUIVER, Ench.Enchantments.WORKER_EXPLOITATION, Ench.Enchantments.GROWTH_SERUM,
+                Ench.Enchantments.ICY_THORNS, Ench.Enchantments.KNOWLEDGE_OF_THE_AGES, Ench.Enchantments.LIFE_MENDING,
+                Ench.Enchantments.MINERS_FERVOR, Ench.Enchantments.NATURES_BLESSING, Ench.Enchantments.REBOUNDING,
+                Ench.Enchantments.REFLECTIVE_DEFENSES, Ench.Enchantments.SCAVENGER, Ench.Enchantments.SHIELD_BASH,
+                Ench.Enchantments.STABLE_FOOTING, Ench.Enchantments.TEMPTING)) {
+                enchantments.get(key).ifPresent(holder -> {
+                    int max = EnchHooks.getMaxLevel(holder);
+                    for (int level = 1; level <= max; level++) {
+                        var visibility = level == max ? TabVisibility.PARENT_AND_SEARCH_TABS : TabVisibility.SEARCH_TAB_ONLY;
+                        entries.accept(createEnchantedBook(new EnchantmentInstance(holder, level)), visibility);
+                    }
+                });
+            }
         });
     }
 
     private static void writeMigratedConfigNotice() {
         Path file = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("apotheosis/enchantments.cfg");
         try {
-            if (Files.exists(file) && MIGRATED_CONFIG_NOTICE.equals(Files.readString(file))) {
-                return;
-            }
             Files.createDirectories(file.getParent());
-            Files.writeString(file, MIGRATED_CONFIG_NOTICE);
+            Files.writeString(file, MIGRATED_CONFIG_NOTICE, StandardOpenOption.CREATE_NEW);
+        } catch (FileAlreadyExistsException existing) {
+            // Preserve previous-version settings for the owner to migrate.
         } catch (IOException ex) {
             LOGGER.error("Failed to write the migrated enchantments.cfg notice", ex);
         }
@@ -186,7 +210,7 @@ public class ApothicEnchanting {
         int minPower = minFunc.getPower(level, ench);
         if (minPower >= max) return level;
         int lastPower = minPower;
-        while (minPower < max) {
+        while (minPower < max && level < 255) {
             minPower = minFunc.getPower(++level, ench);
             if (lastPower == minPower) return level;
             if (minPower > max) return level - 1;

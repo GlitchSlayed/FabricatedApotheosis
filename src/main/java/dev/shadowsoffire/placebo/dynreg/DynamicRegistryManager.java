@@ -6,7 +6,10 @@ import org.slf4j.LoggerFactory;
 import dev.shadowsoffire.placebo.network.PayloadHelper;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.PackType;
+import net.minecraft.util.DependencySorter;
 
 /**
  * Coordinates dynamic registry registration, resource reload listener registration,
@@ -27,39 +30,34 @@ public class DynamicRegistryManager {
         PayloadHelper.registerPayload(new DynRegPayloads.Tags.Provider());
         PayloadHelper.registerPayload(new DynRegPayloads.End.Provider());
 
-        // Register all dynamic registries as server resource reload listeners
-        for (DynamicRegistry<?> registry : DynamicRegistry.getAllRegistries()) {
-            ResourceManagerHelper.get(PackType.SERVER_DATA).registerReloadListener(registry);
-            LOGGER.debug("Registered reload listener for dynamic registry '{}'", registry.getId());
-        }
-
         // Register dynamic tags loader
         ResourceManagerHelper.get(PackType.SERVER_DATA).registerReloadListener(dev.shadowsoffire.placebo.dynreg.tag.DynamicTagManager.INSTANCE);
         LOGGER.debug("Registered reload listener for dynamic registry tags");
 
         // Synchronize dynamic registries when a player joins the server
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            for (DynamicRegistry<?> registry : DynamicRegistry.getAllRegistries()) {
-                registry.syncToPlayer(handler.player);
-            }
-        });
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> syncRegistries(handler.player));
 
         // Synchronize dynamic registries on datapack reload (/reload)
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> {
             if (!joined) {
-                for (DynamicRegistry<?> registry : DynamicRegistry.getAllRegistries()) {
-                    registry.syncToPlayer(player);
-                }
+                syncRegistries(player);
                 dev.shadowsoffire.apothic_enchanting.table.EnchantmentInfoLoader.syncToPlayer(player);
             }
         });
 
         // Server stop cleanup to prevent memory leaks across sessions
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            DynamicRegistry.getAllRegistries().forEach(reg -> reg.endSession(DynamicRegistry.ReloadType.SERVER));
             DynamicRegistry.clearActiveLookup();
             net.neoforged.neoforge.common.util.FakePlayerFactory.clear();
         });
 
         LOGGER.info("Dynamic registry manager initialized successfully");
+    }
+
+    private static void syncRegistries(ServerPlayer player) {
+        var sorter = new DependencySorter<Identifier, DynamicRegistry<?>>();
+        for (var registry : DynamicRegistry.getAllRegistries()) sorter.addEntry(registry.getId(), registry);
+        sorter.orderByDependencies((id, registry) -> registry.syncToPlayer(player));
     }
 }

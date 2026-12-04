@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.Containers;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -59,6 +60,12 @@ public class SalvagingTableTile extends BlockEntity implements Clearable {
     public void loadAdditional(ValueInput in) {
         super.loadAdditional(in);
         in.child("output").ifPresent(this.output::load);
+    }
+
+    @Override
+    public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        if (this.level != null && !this.level.isClientSide()) Containers.dropContents(this.level, pos, this.output);
+        super.preRemoveSideEffects(pos, state);
     }
 
     @Override

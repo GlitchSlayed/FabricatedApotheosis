@@ -58,12 +58,14 @@ public class EnchLibraryContainer extends BlockEntityMenu<EnchLibraryTile> imple
             @Override
             public void setChanged() {
                 super.setChanged();
-                if (!EnchLibraryContainer.this.level.isClientSide() && !this.getItem().isEmpty()) {
-                    EnchLibraryContainer.this.tile.depositBook(this.getItem());
-                }
-                if (!this.getItem().isEmpty() && EnchLibraryContainer.this.level.isClientSide())
+                ItemStack book = this.getItem();
+                if (book.isEmpty()) return;
+                if (EnchLibraryContainer.this.level.isClientSide()) {
                     inv.player.level().playSound(inv.player, EnchLibraryContainer.this.pos, SoundEvents.ENCHANTMENT_TABLE_USE, SoundSource.NEUTRAL, 0.5F, 0.7F);
-                EnchLibraryContainer.this.ioInv.setItem(0, ItemStack.EMPTY);
+                } else if (EnchLibraryContainer.this.tile.tryDepositBook(book)) {
+                    book.shrink(1);
+                    if (book.isEmpty()) EnchLibraryContainer.this.ioInv.setItem(0, ItemStack.EMPTY);
+                }
             }
         });
         this.addSlot(new Slot(this.ioInv, 1, 142, 106){
@@ -155,7 +157,8 @@ public class EnchLibraryContainer extends BlockEntityMenu<EnchLibraryTile> imple
         int maxAllowed = this.tile.getMax(ench);
         if (curLvl >= maxAllowed) return;
 
-        int targetLevel = shift ? Math.min(maxAllowed, 1 + (int) (Math.log(this.tile.getPointsMap().getInt(ench) + EnchLibraryTile.levelToPoints(curLvl)) / Math.log(2))) : curLvl + 1;
+        long available = (long) this.tile.getPointsMap().getInt(ench) + EnchLibraryTile.levelToPoints(curLvl);
+        int targetLevel = shift ? Math.min(maxAllowed, Long.SIZE - Long.numberOfLeadingZeros(available)) : curLvl + 1;
         if (targetLevel <= curLvl || targetLevel > maxAllowed) return;
         if (!this.tile.canExtract(ench, targetLevel, curLvl)) return;
 

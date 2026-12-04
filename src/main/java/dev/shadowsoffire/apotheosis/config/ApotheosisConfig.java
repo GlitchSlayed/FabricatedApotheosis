@@ -1,14 +1,12 @@
 package dev.shadowsoffire.apotheosis.config;
 
 import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
+import java.util.concurrent.CompletionException;
 
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -17,9 +15,14 @@ import org.slf4j.LoggerFactory;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
 
+import dev.shadowsoffire.apotheosis.AdventureConfig;
+import dev.shadowsoffire.apotheosis.config.network.ApotheosisConfigPayload;
+import dev.shadowsoffire.placebo.network.PayloadHelper;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.MinecraftServer;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 /**
  * Master configuration manager for Fabricated Apotheosis.
@@ -33,7 +36,7 @@ import net.fabricmc.loader.api.FabricLoader;
 public class ApotheosisConfig {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Apotheosis/Config");
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson GSON = new GsonBuilder().setStrictness(Strictness.STRICT).setPrettyPrinting().create();
 
     private static Path configDir = resolveConfigDir();
 
@@ -109,7 +112,7 @@ public class ApotheosisConfig {
         if (remoteServerConfig == null) {
             return false;
         }
-        if (net.neoforged.neoforge.server.ServerLifecycleHooks.isIntegratedServerRunning()) {
+        if (ServerLifecycleHooks.isIntegratedServerRunning()) {
             return false;
         }
         return true;
@@ -119,7 +122,7 @@ public class ApotheosisConfig {
      * Sets the remote server gameplay configuration received over the network.
      */
     public static void setRemoteServerConfig(ServerConfig config) {
-        if (net.neoforged.neoforge.server.ServerLifecycleHooks.isIntegratedServerRunning()) {
+        if (ServerLifecycleHooks.isIntegratedServerRunning()) {
             remoteServerConfig = null;
             return;
         }
@@ -145,138 +148,205 @@ public class ApotheosisConfig {
      * atomic validation, schema migrations, and legacy .cfg conversions.
      */
     public static void load() {
-        loadServerConfig();
-        loadClientConfig();
-
-        // Check for legacy NeoForge .cfg files
-        if (ConfigMigration.migrateLegacyCfg(getLegacyDir(), localServerConfig, clientConfig)) {
-            LOGGER.info("Successfully migrated legacy configuration settings. Saving updated configs...");
-            saveLocalServer();
-            saveClient();
+        ServerConfig firstServer = new ServerConfig();
+        ClientConfig firstClient = new ClientConfig();
+        if (Files.notExists(getServerFile().toPath()) || Files.notExists(getClientFile().toPath())) {
+            ConfigMigration.migrateLegacyCfg(getLegacyDir(), firstServer, firstClient);
         }
+        loadServerConfig(firstServer);
+        loadClientConfig(firstClient);
         syncModuleConfigs();
     }
 
     public static void syncModuleConfigs() {
         dev.shadowsoffire.apothic_spawners.ASConfig.load();
-        dev.shadowsoffire.apothic_enchanting.ApothEnchConfig.syncFromClientConfig();
         ServerConfig s = getServer();
         if (s != null) {
-            dev.shadowsoffire.apotheosis.AdventureConfig.bossSpawnCooldown = s.bossSpawnCooldown;
-            dev.shadowsoffire.apotheosis.AdventureConfig.bossGlowOnSpawn = s.bossGlowOnSpawn;
-            dev.shadowsoffire.apotheosis.AdventureConfig.bossAnnounceRange = s.bossAnnounceRange;
-            dev.shadowsoffire.apotheosis.AdventureConfig.bossAutoAggro = s.bossAutoAggro;
-            dev.shadowsoffire.apotheosis.AdventureConfig.curseBossItems = s.curseBossItems;
-            dev.shadowsoffire.apotheosis.AdventureConfig.undergroundTrader = s.undergroundTrader;
-            dev.shadowsoffire.apotheosis.AdventureConfig.spawnerValueChance = s.spawnerValueChance;
-            dev.shadowsoffire.apotheosis.AdventureConfig.worldGenDebug = s.worldGenDebug;
-            dev.shadowsoffire.apotheosis.AdventureConfig.cleaveHitsPlayers = s.cleaveHitsPlayers;
-            dev.shadowsoffire.apotheosis.AdventureConfig.resolveTorchItem(s.torchItem);
-            dev.shadowsoffire.apotheosis.AdventureConfig.upgradeSigilCost = s.upgradeSigilCost;
-            dev.shadowsoffire.apotheosis.AdventureConfig.upgradeLevelCost = s.upgradeLevelCost;
-            dev.shadowsoffire.apotheosis.AdventureConfig.rerollSigilCost = s.rerollSigilCost;
-            dev.shadowsoffire.apotheosis.AdventureConfig.rerollLevelCost = s.rerollLevelCost;
-            dev.shadowsoffire.apotheosis.AdventureConfig.enableItemLinking = s.enableItemLinking;
-            dev.shadowsoffire.apotheosis.AdventureConfig.itemLinkingCooldown = s.itemLinkingCooldown;
-            dev.shadowsoffire.apotheosis.AdventureConfig.enableManualWorldTierChanges = s.enableManualWorldTierChanges;
+            AdventureConfig.bossSpawnCooldown = s.bossSpawnCooldown;
+            AdventureConfig.bossGlowOnSpawn = s.bossGlowOnSpawn;
+            AdventureConfig.bossAnnounceRange = s.bossAnnounceRange;
+            AdventureConfig.bossAutoAggro = s.bossAutoAggro;
+            AdventureConfig.curseBossItems = s.curseBossItems;
+            AdventureConfig.undergroundTrader = s.undergroundTrader;
+            AdventureConfig.spawnerValueChance = s.spawnerValueChance;
+            AdventureConfig.worldGenDebug = s.worldGenDebug;
+            AdventureConfig.cleaveHitsPlayers = s.cleaveHitsPlayers;
+            AdventureConfig.resolveTorchItem(s.torchItem);
+            AdventureConfig.upgradeSigilCost = s.upgradeSigilCost;
+            AdventureConfig.upgradeLevelCost = s.upgradeLevelCost;
+            AdventureConfig.rerollSigilCost = s.rerollSigilCost;
+            AdventureConfig.rerollLevelCost = s.rerollLevelCost;
+            AdventureConfig.enableItemLinking = s.enableItemLinking;
+            AdventureConfig.itemLinkingCooldown = s.itemLinkingCooldown;
+            AdventureConfig.enableManualWorldTierChanges = s.enableManualWorldTierChanges;
 
-            dev.shadowsoffire.apotheosis.AdventureConfig.DIM_WHITELIST.clear();
-            if (s.generationDimensionWhitelist != null) {
-                for (String dim : s.generationDimensionWhitelist) {
-                    if (dim == null || dim.isBlank()) continue;
-                    net.minecraft.resources.Identifier id = net.minecraft.resources.Identifier.tryParse(dim.trim());
-                    if (id != null) {
-                        dev.shadowsoffire.apotheosis.AdventureConfig.DIM_WHITELIST.add(id);
-                    }
-                }
-            }
+            AdventureConfig.setGenerationDimensions(s.generationDimensionWhitelist);
         }
+        syncClientPreferences();
+    }
+
+    private static void syncClientPreferences() {
+        dev.shadowsoffire.apothic_enchanting.ApothEnchConfig.syncFromClientConfig();
         ClientConfig c = getClient();
         if (c != null) {
-            dev.shadowsoffire.apotheosis.AdventureConfig.enableEquipmentCompare = c.enableEquipmentCompare;
-            dev.shadowsoffire.apotheosis.AdventureConfig.disableQuarkOnAffixItems = c.disableQuarkOnAffixItems;
-            dev.shadowsoffire.apotheosis.AdventureConfig.enableAffixItemEffects = c.enableAffixItemEffects;
+            AdventureConfig.enableEquipmentCompare = c.enableEquipmentCompare;
+            AdventureConfig.disableQuarkOnAffixItems = c.disableQuarkOnAffixItems;
+            AdventureConfig.enableAffixItemEffects = c.enableAffixItemEffects;
         }
     }
 
-    private static void loadServerConfig() {
-        File serverFile = getServerFile();
-        if (serverFile.exists()) {
-            try (FileReader reader = new FileReader(serverFile)) {
-                JsonObject json = JsonParser.parseReader(reader).getAsJsonObject();
-                ServerConfig loaded = GSON.fromJson(json, ServerConfig.class);
-                if (loaded != null) {
-                    boolean migrated = ConfigMigration.migrateServerJson(json, loaded);
-                    loaded.validate();
-                    localServerConfig = loaded;
-                    LOGGER.info("Loaded server configuration from {}", serverFile.getName());
-                    if (migrated) {
-                        saveLocalServer();
+    /** Parse into a detached instance. Live reload rejects edits that would be silently coerced or clamped. */
+    private static ServerConfig readServerConfig(Path source, boolean liveReload, boolean persistMigration) throws IOException {
+        JsonObject json = GSON.fromJson(Files.readString(source, StandardCharsets.UTF_8), JsonObject.class);
+        if (json == null) throw new IllegalArgumentException("Expected a JSON object");
+        int version = schemaVersion(json, ServerConfig.CURRENT_SCHEMA_VERSION);
+        ServerConfig candidate = GSON.fromJson(json, ServerConfig.class);
+        boolean migrated = ConfigMigration.migrateServerJson(json, candidate);
+        candidate.validate();
+        candidate.prepareForActivation();
+        if (liveReload) {
+            JsonObject normalized = GSON.fromJson(GSON.toJson(candidate), JsonObject.class);
+            for (var entry : json.entrySet()) {
+                String key = entry.getKey();
+                if ("schemaVersion".equals(key)) {
+                    if (!entry.getValue().equals(new com.google.gson.JsonPrimitive(version))) {
+                        throw new IllegalArgumentException("Invalid schemaVersion");
                     }
-                    return;
+                } else if (version == 0 && "spawnerSilkTouchHarvest".equals(key)) {
+                    if (!entry.getValue().isJsonPrimitive() || !entry.getValue().getAsJsonPrimitive().isBoolean()) {
+                        throw new IllegalArgumentException("Invalid spawnerSilkTouchHarvest");
+                    }
+                } else if (!entry.getValue().equals(normalized.get(key))) {
+                    throw new IllegalArgumentException("Invalid or unknown setting: " + key);
                 }
-            } catch (Exception e) {
-                LOGGER.error("Failed to parse server configuration {}. Renaming invalid file to .invalid and creating fresh default.", serverFile.getName(), e);
-                backupInvalidFile(serverFile);
             }
         }
-        // Save initial default server configuration
-        localServerConfig = new ServerConfig();
-        localServerConfig.validate();
+        if (migrated && persistMigration) {
+            ConfigFiles.backup(source, ".pre-v" + version);
+            atomicWrite(source, GSON.toJson(candidate));
+        }
+        return candidate;
+    }
+
+    private static Path lastGoodFile() {
+        return configDir.resolve("apotheosis.json.last-good");
+    }
+
+    private static void rememberServerConfig(ServerConfig config) {
+        String content = GSON.toJson(config);
+        Path file = lastGoodFile();
+        try {
+            if (Files.notExists(file) || !content.equals(Files.readString(file))) atomicWrite(file, content);
+        } catch (IOException ex) {
+            LOGGER.warn("Could not update the last working server config at {}", file, ex);
+        }
+    }
+
+    public static boolean reloadServerConfig() {
+        try {
+            localServerConfig = readServerConfig(getServerFile().toPath(), true, true);
+            rememberServerConfig(localServerConfig);
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.error("Keeping last working server settings. Could not reload {}", getServerFile(), ex);
+            return false;
+        }
+        syncModuleConfigs();
+        LOGGER.info("Reloaded server settings from {}", getServerFile());
+        return true;
+    }
+
+    private static void loadServerConfig(ServerConfig firstServer) {
+        File serverFile = getServerFile();
+        if (!Files.notExists(serverFile.toPath())) {
+            try {
+                localServerConfig = readServerConfig(serverFile.toPath(), Files.isRegularFile(lastGoodFile()), true);
+                rememberServerConfig(localServerConfig);
+                return;
+            } catch (UnsupportedSchema e) {
+                throw e;
+            } catch (IOException | com.google.gson.JsonIOException e) {
+                throw new IllegalStateException("Cannot read or migrate " + serverFile, e);
+            } catch (RuntimeException e) {
+                LOGGER.error("Could not load {}", serverFile, e);
+                if (Files.isRegularFile(lastGoodFile())) {
+                    try {
+                        localServerConfig = readServerConfig(lastGoodFile(), true, false);
+                        LOGGER.warn("Using last accepted server settings. Correct {} and run /reload.", serverFile);
+                        return;
+                    } catch (IOException | RuntimeException backupError) {
+                        LOGGER.error("Could not read last accepted settings", backupError);
+                        throw new IllegalStateException("Both server settings files need attention", backupError);
+                    }
+                }
+                if (!backupInvalidFile(serverFile)) throw new IllegalStateException("Could not preserve " + serverFile, e);
+                firstServer = new ServerConfig();
+            }
+        }
+        localServerConfig = firstServer;
         saveLocalServer();
     }
 
-    private static void loadClientConfig() {
+    private static void loadClientConfig(ClientConfig firstClient) {
         File clientFile = getClientFile();
-        if (clientFile.exists()) {
-            try (FileReader reader = new FileReader(clientFile)) {
-                ClientConfig loaded = GSON.fromJson(reader, ClientConfig.class);
-                if (loaded != null) {
-                    boolean upgraded = loaded.schemaVersion < ClientConfig.CURRENT_SCHEMA_VERSION;
-                    if (upgraded) {
-                        loaded.schemaVersion = ClientConfig.CURRENT_SCHEMA_VERSION;
-                    }
-                    loaded.validate();
-                    clientConfig = loaded;
-                    LOGGER.info("Loaded client preferences from {}", clientFile.getName());
-                    if (upgraded) {
-                        saveClient();
-                    }
-                    return;
+        if (!Files.notExists(clientFile.toPath())) {
+            try {
+                String content = Files.readString(clientFile.toPath(), StandardCharsets.UTF_8);
+                JsonObject json = GSON.fromJson(content, JsonObject.class);
+                if (json == null) throw new IllegalArgumentException("Expected a JSON object");
+                int version = schemaVersion(json, ClientConfig.CURRENT_SCHEMA_VERSION);
+                ClientConfig loaded = GSON.fromJson(json, ClientConfig.class);
+                boolean upgraded = version < ClientConfig.CURRENT_SCHEMA_VERSION;
+                if (upgraded) {
+                    loaded.schemaVersion = ClientConfig.CURRENT_SCHEMA_VERSION;
                 }
-            } catch (Exception e) {
-                LOGGER.error("Failed to parse client preferences {}. Renaming invalid file to .invalid and creating fresh default.", clientFile.getName(), e);
-                backupInvalidFile(clientFile);
+                loaded.validate();
+                LOGGER.info("Loaded client preferences from {}", clientFile.getName());
+                if (upgraded) {
+                    ConfigFiles.backup(clientFile.toPath(), ".pre-v" + version);
+                    atomicWrite(clientFile.toPath(), GSON.toJson(loaded));
+                }
+                clientConfig = loaded;
+                return;
+            } catch (UnsupportedSchema e) {
+                throw e;
+            } catch (IOException | com.google.gson.JsonIOException e) {
+                throw new IllegalStateException("Cannot read or migrate " + clientFile, e);
+            } catch (RuntimeException e) {
+                LOGGER.error("Could not read client preferences {}. Backing up the original before creating defaults.", clientFile.getName(), e);
+                if (!backupInvalidFile(clientFile)) throw new IllegalStateException("Could not preserve " + clientFile, e);
+                firstClient = new ClientConfig();
             }
         }
         // Save initial default client configuration
-        clientConfig = new ClientConfig();
+        clientConfig = firstClient;
         clientConfig.validate();
         saveClient();
     }
 
-    private static void backupInvalidFile(File file) {
-        File invalidFile = new File(file.getParentFile(), file.getName() + ".invalid");
-        Path src = file.toPath();
-        Path dest = invalidFile.toPath();
+    private static class UnsupportedSchema extends IllegalStateException {
+        UnsupportedSchema(Number version) {
+            super("Unsupported config schema " + version + ". The original file has been left in place.");
+        }
+    }
+
+    private static int schemaVersion(JsonObject json, int supported) {
+        if (!json.has("schemaVersion")) return 0;
+        var field = json.get("schemaVersion");
+        if (!field.isJsonPrimitive() || !field.getAsJsonPrimitive().isNumber()) throw new IllegalArgumentException("Invalid schemaVersion");
+        var version = field.getAsBigDecimal();
+        if (version.compareTo(java.math.BigDecimal.valueOf(supported)) > 0) throw new UnsupportedSchema(version);
+        if (version.signum() < 0) throw new IllegalArgumentException("Negative config schema");
+        return version.intValueExact();
+    }
+
+    private static boolean backupInvalidFile(File file) {
         try {
-            Files.move(src, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException ignored) {
-            try {
-                Files.move(src, dest, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException copyFallback) {
-                try {
-                    Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException ex) {
-                    LOGGER.error("Failed to back up invalid config file to {}", dest, ex);
-                }
-            }
-        } catch (IOException e) {
-            try {
-                Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException copyEx) {
-                LOGGER.error("Failed to back up invalid config file to {}", dest, copyEx);
-            }
+            Path backup = ConfigFiles.backup(file.toPath(), ".invalid");
+            LOGGER.warn("Preserved {} in {}", file, backup);
+            return true;
+        } catch (IOException ex) {
+            LOGGER.error("Cannot preserve invalid config {}", file, ex);
+            return false;
         }
     }
 
@@ -284,43 +354,97 @@ public class ApotheosisConfig {
      * Saves local server gameplay settings atomically to disk.
      */
     public static void saveLocalServer() {
-        localServerConfig.validate();
-        syncModuleConfigs();
-        File serverFile = getServerFile();
         try {
-            atomicWrite(serverFile.toPath(), GSON.toJson(localServerConfig));
-            LOGGER.debug("Atomically saved server configuration to {}", serverFile.getName());
-        } catch (IOException e) {
-            LOGGER.error("Failed to atomically save server configuration to {}", serverFile.getName(), e);
-        }
-
-        var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
-        if (server != null && server.getPlayerList() != null) {
-            try {
-                var cfgPayload = new dev.shadowsoffire.apotheosis.config.network.ApotheosisConfigPayload(localServerConfig);
-                var advPayload = new dev.shadowsoffire.apotheosis.AdventureConfig.ConfigPayload();
-                for (var player : server.getPlayerList().getPlayers()) {
-                    dev.shadowsoffire.placebo.network.PayloadHelper.sendToPlayer(player, cfgPayload);
-                    dev.shadowsoffire.placebo.network.PayloadHelper.sendToPlayer(player, advPayload);
-                }
-            } catch (Throwable t) {
-                LOGGER.debug("Skipping live server config broadcast during saveLocalServer: {}", t.getMessage());
-            }
+            saveServerDraft(localServerConfig);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("Failed to save {}", getServerFile(), e);
         }
     }
 
-    /**
-     * Saves client preferences atomically to disk.
-     */
-    public static void saveClient() {
-        clientConfig.validate();
-        syncModuleConfigs();
-        File clientFile = getClientFile();
+    public static ClientConfig copyClient() {
+        return GSON.fromJson(GSON.toJsonTree(clientConfig), ClientConfig.class);
+    }
+
+    public static ServerConfig copyServer() {
+        return copyServer(getServer());
+    }
+
+    public static ServerConfig copyServer(ServerConfig source) {
+        return GSON.fromJson(GSON.toJsonTree(source), ServerConfig.class);
+    }
+
+    public static void saveServerDraft(ServerConfig draft) throws IOException {
+        saveServerDraft(draft, null);
+    }
+
+    public static void saveServerDraft(ServerConfig draft, @Nullable ServerConfig original) throws IOException {
+        if (original != null && GSON.toJsonTree(original).equals(GSON.toJsonTree(draft))) return;
+        var server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null || server.isSameThread()) {
+            writeServerDraft(draft, original, server);
+            return;
+        }
         try {
-            atomicWrite(clientFile.toPath(), GSON.toJson(clientConfig));
-            LOGGER.debug("Atomically saved client preferences to {}", clientFile.getName());
+            server.submit(() -> {
+                try {
+                    writeServerDraft(draft, original, server);
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+            }).join();
+        } catch (CompletionException ex) {
+            if (ex.getCause() instanceof UncheckedIOException io) throw io.getCause();
+            if (ex.getCause() instanceof RuntimeException cause) throw cause;
+            throw ex;
+        }
+    }
+
+    private static void writeServerDraft(ServerConfig draft, @Nullable ServerConfig original, @Nullable MinecraftServer server) throws IOException {
+        if (isRemoteServer()) throw new IllegalStateException("Remote server settings are read-only");
+        if (original != null && !GSON.toJsonTree(original).equals(GSON.toJsonTree(localServerConfig))) {
+            throw new IOException("Server settings changed while the screen was open. Reopen it to edit the current values.");
+        }
+        if (original != null && !Files.notExists(getServerFile().toPath())) {
+            ServerConfig disk;
+            try {
+                disk = readServerConfig(getServerFile().toPath(), true, false);
+            } catch (RuntimeException ex) {
+                throw new IOException("The server config on disk needs attention before saving.", ex);
+            }
+            if (!GSON.toJsonTree(original).equals(GSON.toJsonTree(disk))) {
+                throw new IOException("Server settings were edited on disk. Reload them before saving.");
+            }
+        }
+        draft.validate();
+        draft.prepareForActivation();
+        atomicWrite(getServerFile().toPath(), GSON.toJson(draft));
+        rememberServerConfig(draft);
+        localServerConfig = draft;
+        syncModuleConfigs();
+        if (server != null && server.getPlayerList() != null) broadcastServerConfig(server);
+    }
+
+    public static void broadcastServerConfig(MinecraftServer server) {
+        var config = new ApotheosisConfigPayload(localServerConfig);
+        var adventure = new AdventureConfig.ConfigPayload();
+        for (var player : server.getPlayerList().getPlayers()) {
+            PayloadHelper.sendToPlayer(player, config);
+            PayloadHelper.sendToPlayer(player, adventure);
+        }
+    }
+
+    public static void saveClientDraft(ClientConfig draft) throws IOException {
+        draft.validate();
+        atomicWrite(getClientFile().toPath(), GSON.toJson(draft));
+        clientConfig = draft;
+        syncClientPreferences();
+    }
+
+    public static void saveClient() {
+        try {
+            saveClientDraft(clientConfig);
         } catch (IOException e) {
-            LOGGER.error("Failed to atomically save client preferences to {}", clientFile.getName(), e);
+            LOGGER.error("Failed to save {}", getClientFile(), e);
         }
     }
 
@@ -328,16 +452,6 @@ public class ApotheosisConfig {
      * Performs an atomic write using a sibling temporary file and atomic replace.
      */
     public static void atomicWrite(Path target, String content) throws IOException {
-        Path parent = target.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        Path temp = Files.createTempFile(parent, target.getFileName().toString(), ".tmp");
-        Files.writeString(temp, content, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-        try {
-            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-        }
+        ConfigFiles.write(target, content);
     }
 }

@@ -313,6 +313,7 @@ public class SaveCompatibilityTest {
         CompoundTag root = new CompoundTag();
         CompoundTag gemsTag = new CompoundTag();
         CompoundTag unknownGemPurities = new CompoundTag();
+        unknownGemPurities.putString("future_tier", "opaque");
         unknownGemPurities.putInt("cracked", 5);
         unknownGemPurities.putInt("flawless", 2);
         gemsTag.put("apotheosis:future_modded_gem_v2", unknownGemPurities);
@@ -356,6 +357,11 @@ public class SaveCompatibilityTest {
         var gemMap = tile.getGems(GemRegistry.INSTANCE.holder(futureId));
         assertEquals(5, gemMap.getOrDefault(Purity.CRACKED, 0), "Cracked count must be restored into gem map");
         assertEquals(2, gemMap.getOrDefault(Purity.FLAWLESS, 0), "Flawless count must be restored into gem map");
+        CompoundTag reconciled = new CompoundTag();
+        tile.saveGemData(reconciled);
+        assertEquals(root, reconciled);
+        tile.loadGemData(reconciled);
+        assertEquals(5, tile.getCount(GemRegistry.INSTANCE.holder(futureId), Purity.CRACKED));
     }
 
     @Test
@@ -435,6 +441,7 @@ public class SaveCompatibilityTest {
 
         CompoundTag inputTag = new CompoundTag();
         CompoundTag pointsTag = new CompoundTag();
+        pointsTag.putString("modded:future_balance", "opaque");
         pointsTag.putInt("modded:future_enchant_v2", 16);
         CompoundTag levelsTag = new CompoundTag();
         levelsTag.putInt("modded:future_enchant_v2", 5);
@@ -449,10 +456,65 @@ public class SaveCompatibilityTest {
         assertEquals(5, library.getUnresolvedLevels().getInt(unresolvedId));
 
         CompoundTag savedTag = library.saveWithoutMetadata(lookup);
+        assertEquals("opaque", savedTag.getCompoundOrEmpty("points").getStringOr("modded:future_balance", ""));
         assertEquals(16, savedTag.getCompoundOrEmpty("points").getIntOr("modded:future_enchant_v2", 0),
             "Unresolved library enchantment points must be preserved across save/load");
         assertEquals(5, savedTag.getCompoundOrEmpty("levels").getIntOr("modded:future_enchant_v2", 0),
             "Unresolved library max level must be preserved across save/load");
+    }
+
+    @Test
+    public void testWorkstationInventoryMigration() {
+        var lookup = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var reporter = net.minecraft.util.ProblemReporter.DISCARDING;
+        var inventory = new dev.shadowsoffire.placebo.cap.InternalItemHandler(3);
+        inventory.setItem(0, new ItemStack(Items.STICK));
+
+        var diamond = new CompoundTag();
+        diamond.putString("id", "minecraft:diamond");
+        diamond.putInt("count", 3);
+        var missing = new CompoundTag();
+        missing.putString("id", "example:missing_item");
+        var legacy = new net.minecraft.nbt.ListTag();
+        legacy.add(new CompoundTag());
+        legacy.add(diamond);
+        legacy.add(missing);
+        legacy.add(diamond.copy());
+        var futureShape = diamond.copy();
+        futureShape.putString("future_property", "preserved");
+        legacy.add(futureShape);
+        var input = new CompoundTag();
+        input.put("stacks", legacy);
+        inventory.load(net.minecraft.world.level.storage.TagValueInput.create(reporter, lookup, input));
+        assertTrue(inventory.getItem(0).isEmpty());
+        assertTrue(inventory.getItem(1).is(Items.DIAMOND));
+        assertEquals(3, inventory.getItem(1).getCount());
+        var out = net.minecraft.world.level.storage.TagValueOutput.createWithContext(reporter, lookup);
+        inventory.save(out);
+        var saved = out.buildResult();
+        var rows = saved.getListOrEmpty("apotheosis:unread_slots");
+        assertEquals(3, rows.size());
+        assertEquals(missing, ((CompoundTag) rows.get(0)).get("value"));
+        assertEquals(diamond, ((CompoundTag) rows.get(1)).get("value"));
+        assertEquals(futureShape, ((CompoundTag) rows.get(2)).get("value"));
+        for (int i = 0; i < 2; i++) {
+            inventory.load(net.minecraft.world.level.storage.TagValueInput.create(reporter, lookup, saved));
+            out = net.minecraft.world.level.storage.TagValueOutput.createWithContext(reporter, lookup);
+            inventory.save(out);
+            assertEquals(saved, out.buildResult());
+        }
+
+        // A damaged save may contain both a current and a positional record for one slot.
+        saved.put("stacks", legacy);
+        inventory.load(net.minecraft.world.level.storage.TagValueInput.create(reporter, lookup, saved));
+        inventory.removeItemNoUpdate(1);
+        out = net.minecraft.world.level.storage.TagValueOutput.createWithContext(reporter, lookup);
+        inventory.save(out);
+        var afterRemoval = out.buildResult();
+        assertTrue(afterRemoval.getListOrEmpty("apotheosis:unread_slots").stream()
+            .anyMatch(row -> ((CompoundTag) row).getBooleanOr("conflict", false)));
+        inventory.load(net.minecraft.world.level.storage.TagValueInput.create(reporter, lookup, afterRemoval));
+        assertTrue(inventory.getItem(1).isEmpty());
     }
 
     static class MockSkeleton extends net.minecraft.world.entity.monster.skeleton.Skeleton {

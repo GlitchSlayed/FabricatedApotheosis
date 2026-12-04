@@ -6,6 +6,7 @@ upstream/
 
 # Gradle & Build artifacts
 /.gradle/
+/.fabric/
 /build/
 /bin/
 /out/

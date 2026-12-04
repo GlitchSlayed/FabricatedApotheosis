@@ -6,6 +6,19 @@ This specification details the combat and damage processing pipeline ported from
 
 ---
 
+## Optional combat expressions
+
+Set any of the following string fields in `config/apotheosis.json` or the Attributes config category. Empty strings use the existing combat rules. Each expression runs on the server. A runtime arithmetic error uses the built-in value for the affected hit.
+
+| Field | Available inputs | Result |
+| --- | --- | --- |
+| `protectionFormula` | `protPoints` | Damage multiplier after protection bypass |
+| `armorAFormula` | `damage` | A value for the armor curve |
+| `armorFormula` | `a`, `damage`, `armor`, `toughness` | Damage multiplier after armor bypass |
+| `toughnessFormula` | `damage`, `armor`, `toughness` | Fraction of incoming armor bypass resisted, clamped to 0–1 |
+
+For example, `"armorFormula": "a / (a + armor)"` uses the configured A value. On a dedicated server, save the JSON and run `/reload`. A syntax or validation error keeps the previous settings.
+
 ## 1. Upstream Damage Processing Order
 
 In the upstream NeoForge implementation, combat resolution follows a strictly ordered multi-stage pipeline:

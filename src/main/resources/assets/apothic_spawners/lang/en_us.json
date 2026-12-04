@@ -71,11 +71,11 @@
     "info.apothic_spawners.spawner": "Spawners may be modified with various items, and can be collected with %s.",
     "info.apothic_spawners.spawner.no_silk": "Spawners may be modified with various items, but collection with Silk Touch is currently disabled.",
     "info.apothic_spawners.spawner.always_drop": "Spawners may be modified with various items, and will always drop when broken.",
-    "info.apothic_spawners.capturing": "The capturing enchantment gives monsters a chance to drop their spawn egg.\\n \\nDrop Rate: %s%% per level",
+    "info.apothic_spawners.capturing": "The capturing enchantment gives monsters a chance to drop their spawn egg.\n\nDrop Rate: %s%% per level",
 
     "config.jade.plugin_apothic_spawners.spawner": "Apothic Spawners",
 
-    "advancements.apothic_spawners.spawner.root": "apothic_spawners Spawners",
+    "advancements.apothic_spawners.spawner.root": "Apothic Spawners",
     "advancements.apothic_spawners.spawner.root.desc": "Spawners can be collected and modified, see JEI for info.",
     "advancements.apothic_spawners.spawner": "Apothic Spawners",
     "advancements.apothic_spawners.spawner.desc": "Collect a mob spawner using Silk Touch.",

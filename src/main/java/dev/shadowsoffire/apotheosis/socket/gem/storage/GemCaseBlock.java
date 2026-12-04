@@ -12,16 +12,13 @@ import dev.shadowsoffire.placebo.menu.MenuUtil;
 import dev.shadowsoffire.placebo.menu.SimplerMenuProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.MenuProvider;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -29,7 +26,6 @@ import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.BlockEntityType.BlockEntitySupplier;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
@@ -94,15 +90,6 @@ public class GemCaseBlock extends HorizontalDirectionalBlock implements TickingE
     }
 
     @Override
-    public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
-        TypedEntityData<BlockEntityType<?>> data = stack.get(DataComponents.BLOCK_ENTITY_DATA);
-        BlockEntity be = level.getBlockEntity(pos);
-        if (data != null && be instanceof GemCaseTile lib) {
-            data.loadInto(lib, level.registryAccess());
-        }
-    }
-
-    @Override
     public List<ItemStack> getDrops(BlockState state, LootParams.Builder ctx) {
         ItemStack s = new ItemStack(this);
         BlockEntity te = ctx.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
@@ -133,7 +120,7 @@ public class GemCaseBlock extends HorizontalDirectionalBlock implements TickingE
 
     private static DecimalFormat f = new DecimalFormat("##.#");
 
-    static String format(int n) {
+    static String format(long n) {
         int log = (int) StrictMath.log10(n);
         if (log <= 3) {
             return String.valueOf(n);

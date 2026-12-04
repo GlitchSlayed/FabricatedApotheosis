@@ -41,7 +41,7 @@ public class GemItem extends Item implements ITabFiller {
     public void appendHoverText(ItemStack stack, TooltipContext ctx, net.minecraft.world.item.component.TooltipDisplay display, Consumer<Component> tooltip, TooltipFlag flag) {
         UnsocketedGem inst = UnsocketedGem.of(stack);
         if (!inst.isValid()) {
-            tooltip.accept(Component.literal("Errored gem with no bonus!").withStyle(ChatFormatting.GRAY));
+            tooltip.accept(Component.translatable("item.apotheosis.gem.unbound").withStyle(ChatFormatting.GRAY));
             return;
         }
         inst.addInformation(tooltip, AttributeTooltipContext.of(ApothMiscUtil.getClientPlayer(), ctx, display, flag));
@@ -53,9 +53,15 @@ public class GemItem extends Item implements ITabFiller {
         if (!inst.isValid()) {
             return super.getName(pStack);
         }
-        MutableComponent comp = Component.translatable(this.getGemDescriptionId(pStack));
+        MutableComponent comp = getGemName(pStack);
         comp = Component.translatable("item.apotheosis.gem." + inst.purity().getSerializedName(), comp);
         return comp.withStyle(Style.EMPTY.withColor(inst.purity().getColor()));
+    }
+
+    public MutableComponent getGemName(ItemStack stack) {
+        String path = getGem(stack).getId().getPath();
+        String fallback = path.substring(path.lastIndexOf('/') + 1).replace('_', ' ');
+        return Component.translatableWithFallback(getGemDescriptionId(stack), fallback);
     }
 
     public String getGemDescriptionId(ItemStack pStack) {

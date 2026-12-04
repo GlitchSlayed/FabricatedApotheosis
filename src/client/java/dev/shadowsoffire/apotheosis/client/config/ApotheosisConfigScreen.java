@@ -1,5 +1,6 @@
 package dev.shadowsoffire.apotheosis.client.config;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -17,13 +18,18 @@ import dev.isxander.yacl3.api.controller.EnumControllerBuilder;
 import dev.isxander.yacl3.api.controller.FloatSliderControllerBuilder;
 import dev.isxander.yacl3.api.controller.IntegerSliderControllerBuilder;
 import dev.isxander.yacl3.api.controller.StringControllerBuilder;
+import dev.shadowsoffire.apotheosis.Apotheosis;
 import dev.shadowsoffire.apotheosis.config.ApotheosisConfig;
 import dev.shadowsoffire.apotheosis.config.ClientConfig;
 import dev.shadowsoffire.apotheosis.config.ServerConfig;
 import dev.shadowsoffire.placebo.util.Offset;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.item.CreativeModeTabs;
 
 /**
  * Client-only configuration screen built with YetAnotherConfigLib (YACL).
@@ -34,27 +40,45 @@ import net.minecraft.network.chat.Component;
  */
 public class ApotheosisConfigScreen {
 
-    private static final Component LIVE_IMPACT = Component.literal("[Impact: Live]").withStyle(ChatFormatting.DARK_AQUA);
-    private static final Component RESTART_IMPACT = Component.literal("[Impact: Requires Restart]").withStyle(ChatFormatting.RED);
+    private static final Component LIVE_IMPACT = text("impact.live").withStyle(ChatFormatting.DARK_AQUA);
+    private static final Component RESTART_IMPACT = text("impact.restart").withStyle(ChatFormatting.RED);
+
+    private static MutableComponent text(String key) {
+        return Component.translatable("config.apotheosis." + key);
+    }
 
     public static Screen create(Screen parent) {
-        boolean isRemote = ApotheosisConfig.isRemoteServer();
-        ClientConfig client = ApotheosisConfig.getClient();
-        ServerConfig server = ApotheosisConfig.getServer();
+        var minecraft = Minecraft.getInstance();
+        boolean isRemote = minecraft.getConnection() != null && !minecraft.hasSingleplayerServer();
+        ClientConfig client = ApotheosisConfig.copyClient();
+        ServerConfig original = ApotheosisConfig.copyServer();
+        ServerConfig server = ApotheosisConfig.copyServer(original);
 
         Component serverNotice = isRemote
-            ? Component.literal("[Remote Server Authoritative] Settings are enforced by the server and cannot be edited locally.").withStyle(ChatFormatting.YELLOW)
-            : Component.literal("[Local Singleplayer / Dedicated Server] Changes will be saved locally.").withStyle(ChatFormatting.GREEN);
+            ? text("notice.remote").withStyle(ChatFormatting.YELLOW)
+            : text("notice.local").withStyle(ChatFormatting.GREEN);
 
-        return YetAnotherConfigLib.createBuilder()
-            .title(Component.literal("Fabricated Apotheosis Configuration"))
+        var builder = YetAnotherConfigLib.createBuilder()
+            .title(text("title"))
             .save(() -> {
-                ApotheosisConfig.saveClient();
-                if (!ApotheosisConfig.isRemoteServer()) {
-                    ApotheosisConfig.saveLocalServer();
+                try {
+                    if (!isRemote && (minecraft.getConnection() == null || minecraft.hasSingleplayerServer())) {
+                        ApotheosisConfig.saveServerDraft(server, original);
+                    }
+                    ApotheosisConfig.saveClientDraft(client);
+                    CreativeModeTabs.CACHED_PARAMETERS = null;
+                } catch (IOException | RuntimeException ex) {
+                    Apotheosis.LOGGER.error("Could not save settings", ex);
+                    minecraft.schedule(() -> minecraft.gui.setScreen(new AlertScreen(
+                        () -> minecraft.gui.setScreen(create(parent)), text("save_error"), Component.literal(ex.getMessage() == null ? ex.toString() : ex.getMessage()))));
                 }
             })
-            .category(buildClientCategory(client))
+            .category(buildClientCategory(client));
+        if (isRemote && !ApotheosisConfig.isRemoteServer()) {
+            return builder.category(ConfigCategory.createBuilder().name(text("notice.waiting")).build())
+                .build().generateScreen(parent);
+        }
+        return builder
             .category(buildAdventureCategory(server, isRemote, serverNotice))
             .category(buildWorldgenCategory(server, isRemote, serverNotice))
             .category(buildSpawnersAndEnchantingCategory(server, isRemote, serverNotice))
@@ -68,71 +92,58 @@ public class ApotheosisConfigScreen {
         ClientConfig defaults = new ClientConfig();
 
         OptionGroup visualsGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Visuals, Tooltips & QoL"))
-            .description(OptionDescription.of(Component.literal("Personal rendering, tooltip verbosity, and HUD flair toggles.")))
-            .option(clientBool("Boss Health Bar Glow",
-                "Renders a visual glow effect behind Apotheosis boss health bars.",
+            .name(text("group.visuals"))
+            .description(OptionDescription.of(text("group.visuals.desc")))
+            .option(clientBool("option.boss_health_bar_glow",
                 defaults.bossHealthBarGlow, () -> client.bossHealthBarGlow, v -> client.bossHealthBarGlow = v))
-            .option(clientBool("Sculk Shelf Particles",
-                "Enables ambient soul particles emanating from active sculkshelves.",
+            .option(clientBool("option.sculk_shelf_particles",
                 defaults.sculkShelfParticles, () -> client.sculkShelfParticles, v -> client.sculkShelfParticles = v))
-            .option(clientInt("Sculk Shelf Noise Chance",
-                "The 1/n chance per tick that a sculkshelf plays an ambient sound (0 to disable).",
-                defaults.sculkShelfNoiseChance, () -> client.sculkShelfNoiseChance, v -> client.sculkShelfNoiseChance = v, 0, 2000, 20))
-            .option(clientBool("Enable Affix Item Effects",
-                "Renders loot beams, colored particles, and custom shadows for dropped affix items.",
+            .option(clientInt("option.sculk_shelf_noise_chance",
+                defaults.sculkShelfNoiseChance, () -> client.sculkShelfNoiseChance, v -> client.sculkShelfNoiseChance = v, 0, 32767, 1))
+            .option(clientBool("option.enable_affix_item_effects",
                 defaults.enableAffixItemEffects, () -> client.enableAffixItemEffects, v -> client.enableAffixItemEffects = v))
-            .option(clientBool("Display Attribute Deltas",
-                "Displays comparative stat differences (e.g. +2.5 Armor) in item tooltips.",
+            .option(clientBool("option.display_attribute_deltas",
                 defaults.displayAttributeDeltas, () -> client.displayAttributeDeltas, v -> client.displayAttributeDeltas = v))
-            .option(clientBool("Enable Potion Tooltips",
-                "Displays detailed effect descriptions and attribute breakdowns in potion & status effect tooltips.",
+            .option(clientBool("option.enable_potion_tooltips",
                 defaults.enablePotionTooltips, () -> client.enablePotionTooltips, v -> client.enablePotionTooltips = v))
-            .option(clientBool("Show Enchanted Book Metadata",
-                "Shows treasure, tradeable, and discoverable metadata on enchanted books.",
+            .option(clientBool("option.show_enchanted_book_metadata",
                 defaults.showEnchantedBookMetadata, () -> client.showEnchantedBookMetadata, v -> client.showEnchantedBookMetadata = v))
-            .option(clientBool("Enable Inline Enchantment Descriptions",
-                "Shows inline descriptions for enchanted books when no standalone description mod is present.",
+            .option(clientBool("option.enable_inline_ench_descs",
                 defaults.enableInlineEnchDescs, () -> client.enableInlineEnchDescs, v -> client.enableInlineEnchDescs = v))
-            .option(clientBool("Detailed Spawner Tooltips",
-                "Shows modified spawner stat values and limits when hovering spawner items.",
+            .option(clientBool("option.detailed_spawner_tooltips",
                 defaults.detailedSpawnerTooltips, () -> client.detailedSpawnerTooltips, v -> client.detailedSpawnerTooltips = v))
-            .option(clientBool("Enable Equipment Comparisons",
-                "Shows side-by-side comparison tooltips against equipped gear when holding the compare hotkey.",
+            .option(clientBool("option.enable_equipment_compare",
                 defaults.enableEquipmentCompare, () -> client.enableEquipmentCompare, v -> client.enableEquipmentCompare = v))
-            .option(clientBool("Disable Third-Party Attribute Tooltips on Affix Items",
-                "Prevents conflicting third-party attribute tooltip handlers on Apotheosis affix gear.",
+            .option(clientBool("option.disable_quark_on_affix_items",
                 defaults.disableQuarkOnAffixItems, () -> client.disableQuarkOnAffixItems, v -> client.disableQuarkOnAffixItems = v))
             .build();
 
         Option<Offset.AnchorPoint> anchorOpt = Option.<Offset.AnchorPoint>createBuilder()
-            .name(Component.literal("Attributes Button Anchor Point"))
+            .name(text("option.anchor_opt"))
             .description(OptionDescription.of(
-                Component.literal("Corner or edge anchor used to position the Attributes button relative to the inventory screen."),
+                text("option.anchor_opt.desc"),
                 LIVE_IMPACT))
             .binding(Offset.AnchorPoint.TOP_RIGHT, client::getAnchorPoint, client::setAnchorPoint)
-            .controller(opt -> EnumControllerBuilder.create(opt).enumClass(Offset.AnchorPoint.class))
+            .controller(opt -> EnumControllerBuilder.create(opt).enumClass(Offset.AnchorPoint.class)
+                .formatValue(value -> text("anchor." + value.getSerializedName())))
             .build();
 
         OptionGroup attributesGuiGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Attributes Inventory Overlay"))
-            .description(OptionDescription.of(Component.literal("Placement and behavior of the inventory attributes inspection panel.")))
-            .option(clientBool("Enable Attributes GUI",
-                "Adds the Attributes GUI toggle button to the player inventory screen.",
+            .name(text("group.attributes_gui"))
+            .description(OptionDescription.of(text("group.attributes_gui.desc")))
+            .option(clientBool("option.enable_attributes_gui",
                 defaults.enableAttributesGui, () -> client.enableAttributesGui, v -> client.enableAttributesGui = v))
             .option(anchorOpt)
-            .option(clientInt("Attributes GUI Offset X",
-                "Horizontal pixel offset of the Attributes button on the inventory screen.",
-                defaults.attributesGuiOffsetX, () -> client.attributesGuiOffsetX, v -> client.attributesGuiOffsetX = v, -500, 500, 1))
-            .option(clientInt("Attributes GUI Offset Y",
-                "Vertical pixel offset of the Attributes button on the inventory screen.",
-                defaults.attributesGuiOffsetY, () -> client.attributesGuiOffsetY, v -> client.attributesGuiOffsetY = v, -500, 500, 1))
+            .option(clientInt("option.attributes_gui_offset_x",
+                defaults.attributesGuiOffsetX, () -> client.attributesGuiOffsetX, v -> client.attributesGuiOffsetX = v, -1000, 1000, 1))
+            .option(clientInt("option.attributes_gui_offset_y",
+                defaults.attributesGuiOffsetY, () -> client.attributesGuiOffsetY, v -> client.attributesGuiOffsetY = v, -1000, 1000, 1))
             .build();
 
         ListOption<String> hiddenAttributesList = ListOption.<String>createBuilder()
-            .name(Component.literal("Hidden Attributes List"))
+            .name(text("option.hidden_attributes_list"))
             .description(OptionDescription.of(
-                Component.literal("Attribute IDs (or 'namespace:*', prefix with '!' to force show) hidden in the inventory Attributes GUI."),
+                text("option.hidden_attributes_list.desc"),
                 LIVE_IMPACT))
             .binding(List.copyOf(defaults.hiddenAttributes),
                 () -> new ArrayList<>(client.hiddenAttributes),
@@ -143,8 +154,8 @@ public class ApotheosisConfigScreen {
             .build();
 
         return ConfigCategory.createBuilder()
-            .name(Component.literal("Client Preferences"))
-            .tooltip(Component.literal("Personal visual preferences, tooltip detail levels, and screen positioning."))
+            .name(text("category.client"))
+            .tooltip(text("category.client.desc"))
             .group(visualsGroup)
             .group(attributesGuiGroup)
             .group(hiddenAttributesList)
@@ -156,82 +167,64 @@ public class ApotheosisConfigScreen {
         boolean editable = !isRemote;
 
         OptionGroup bossesGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Bosses & Invaders"))
-            .description(OptionDescription.of(Component.literal("Natural boss invader spawning, aggro, curses, and special boss tiers.")))
-            .option(serverInt("Boss Spawn Cooldown (Ticks)",
-                "Ticks before a player may trigger another natural Apothic Invader spawn.",
+            .name(text("group.bosses"))
+            .description(OptionDescription.of(text("group.bosses.desc")))
+            .option(serverInt("option.boss_spawn_cooldown",
                 defaults.bossSpawnCooldown, () -> server.bossSpawnCooldown, v -> server.bossSpawnCooldown = v, 0, 720000, 100, editable, notice))
-            .option(serverFloat("Boss Announce Range (Blocks)",
-                "Horizontal block radius within which nearby players receive boss spawn announcements and beams.",
+            .option(serverFloat("option.boss_announce_range",
                 defaults.bossAnnounceRange, () -> server.bossAnnounceRange, v -> server.bossAnnounceRange = v, 0.0F, 1024.0F, 4.0F, editable, notice))
-            .option(serverBool("Boss Glowing On Spawn",
-                "Applies the Glowing outline effect to newly spawned Apothic Invaders.",
+            .option(serverBool("option.boss_glow_on_spawn",
                 defaults.bossGlowOnSpawn, () -> server.bossGlowOnSpawn, v -> server.bossGlowOnSpawn = v, editable, notice))
-            .option(serverBool("Boss Auto-Aggro",
-                "If enabled, natural Apothic Invaders immediately target the nearest non-creative player on spawn.",
+            .option(serverBool("option.boss_auto_aggro",
                 defaults.bossAutoAggro, () -> server.bossAutoAggro, v -> server.bossAutoAggro = v, editable, notice))
-            .option(serverBool("Curse Boss Items",
-                "Always applies a random curse enchantment to boss-dropped affix gear.",
+            .option(serverBool("option.curse_boss_items",
                 defaults.curseBossItems, () -> server.curseBossItems, v -> server.curseBossItems = v, editable, notice))
-            .option(serverInt("Golem Boss Despawn Delay (Ticks)",
-                "Ticks before far-away golem bosses (e.g. Iron Golem invaders) are eligible to despawn naturally.",
+            .option(serverInt("option.golem_boss_despawn_ticks",
                 defaults.golemBossDespawnTicks, () -> server.golemBossDespawnTicks, v -> server.golemBossDespawnTicks = v, 200, 720000, 200, editable, notice))
-            .option(serverBool("Apply World Tier to Ender Dragon & Wither",
-                "Applies Apotheosis world-tier scaling and elite/augment rules when the Ender Dragon or Wither spawns.",
+            .option(serverBool("option.apply_world_tier_to_end_and_wither",
                 defaults.applyWorldTierToEndAndWither, () -> server.applyWorldTierToEndAndWither, v -> server.applyWorldTierToEndAndWither = v, editable, notice))
-            .option(serverBool("Skeletons Shoot Crossbows",
-                "Allows skeletons and skeleton bosses equipped with crossbows to fire them with proper AI instead of meleeing.",
+            .option(serverBool("option.enable_skeleton_crossbows",
                 defaults.enableSkeletonCrossbows, () -> server.enableSkeletonCrossbows, v -> server.enableSkeletonCrossbows = v, editable, notice))
             .build();
 
         OptionGroup affixesGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Affixes & Gems"))
-            .description(OptionDescription.of(Component.literal("Combat affix rules and in-world gem interactions.")))
-            .option(serverBool("Cleave Hits Players",
-                "Allows the Cleaving affix to damage non-user players within cleave radius.",
+            .name(text("group.affixes"))
+            .description(OptionDescription.of(text("group.affixes.desc")))
+            .option(serverBool("option.cleave_hits_players",
                 defaults.cleaveHitsPlayers, () -> server.cleaveHitsPlayers, v -> server.cleaveHitsPlayers = v, editable, notice))
-            .option(serverString("Enlightened Torch Placement Item",
-                "Item ID placed by right-clicking with the Enlightened affix (falls back to minecraft:torch if invalid).",
+            .option(serverString("option.torch_item",
                 defaults.torchItem, () -> server.torchItem, v -> server.torchItem = v, editable, notice))
-            .option(serverBool("Anvil Gem Smashing",
-                "Allows falling anvils to crush dropped gems into Gem Dust.",
+            .option(serverBool("option.enable_gem_smashing",
                 defaults.enableGemSmashing, () -> server.enableGemSmashing, v -> server.enableGemSmashing = v, editable, notice))
             .build();
 
         OptionGroup augmentingGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Augmenting Table"))
-            .description(OptionDescription.of(Component.literal("Sigil and experience costs for affix upgrades and rerolls.")))
-            .option(serverInt("Upgrade Sigil Cost",
-                "Number of Sigils of Enhancement consumed when upgrading an affix tier in the Augmenting Table.",
+            .name(text("group.augmenting"))
+            .description(OptionDescription.of(text("group.augmenting.desc")))
+            .option(serverInt("option.upgrade_sigil_cost",
                 defaults.upgradeSigilCost, () -> server.upgradeSigilCost, v -> server.upgradeSigilCost = v, 0, 64, 1, editable, notice))
-            .option(serverInt("Upgrade XP Level Cost",
-                "Equivalent experience levels charged when upgrading an affix in the Augmenting Table.",
+            .option(serverInt("option.upgrade_level_cost",
                 defaults.upgradeLevelCost, () -> server.upgradeLevelCost, v -> server.upgradeLevelCost = v, 0, 65536, 5, editable, notice))
-            .option(serverInt("Reroll Sigil Cost",
-                "Number of Sigils of Enhancement consumed when rerolling an affix in the Augmenting Table.",
+            .option(serverInt("option.reroll_sigil_cost",
                 defaults.rerollSigilCost, () -> server.rerollSigilCost, v -> server.rerollSigilCost = v, 0, 64, 1, editable, notice))
-            .option(serverInt("Reroll XP Level Cost",
-                "Equivalent experience levels charged when rerolling an affix in the Augmenting Table.",
+            .option(serverInt("option.reroll_level_cost",
                 defaults.rerollLevelCost, () -> server.rerollLevelCost, v -> server.rerollLevelCost = v, 0, 65536, 5, editable, notice))
             .build();
 
         OptionGroup qolGroup = OptionGroup.createBuilder()
-            .name(Component.literal("World Tiers & Quality of Life"))
-            .description(OptionDescription.of(Component.literal("Player World Tier switching permissions and item chat linking limits.")))
-            .option(serverBool("Allow Manual World Tier Changes",
-                "Allows players to freely switch between unlocked World Tiers from the World Tier screen.",
+            .name(text("group.qol"))
+            .description(OptionDescription.of(text("group.qol.desc")))
+            .option(serverBool("option.enable_manual_world_tier_changes",
                 defaults.enableManualWorldTierChanges, () -> server.enableManualWorldTierChanges, v -> server.enableManualWorldTierChanges = v, editable, notice))
-            .option(serverBool("Enable Item Linking",
-                "Allows players to share hovered items into multiplayer chat via the link keybind.",
+            .option(serverBool("option.enable_item_linking",
                 defaults.enableItemLinking, () -> server.enableItemLinking, v -> server.enableItemLinking = v, editable, notice))
-            .option(serverInt("Item Linking Cooldown (Ticks)",
-                "Minimum ticks a player must wait between linking items into chat.",
+            .option(serverInt("option.item_linking_cooldown",
                 defaults.itemLinkingCooldown, () -> server.itemLinkingCooldown, v -> server.itemLinkingCooldown = v, 0, 65536, 10, editable, notice))
             .build();
 
         return ConfigCategory.createBuilder()
-            .name(Component.literal("Gameplay: Adventure & Bosses"))
-            .tooltip(Component.literal("Server-authoritative invader bosses, affixes, Augmenting Table costs, and World Tiers."))
+            .name(text("category.adventure"))
+            .tooltip(text("category.adventure.desc"))
             .group(bossesGroup)
             .group(affixesGroup)
             .group(augmentingGroup)
@@ -244,37 +237,31 @@ public class ApotheosisConfigScreen {
         boolean editable = !isRemote;
 
         OptionGroup worldgenGroup = OptionGroup.createBuilder()
-            .name(Component.literal("World Generation"))
-            .description(OptionDescription.of(Component.literal("Boss dungeon and rogue spawner generation settings.")))
-            .option(serverFloat("Rogue Spawner Valuable Chest Chance",
-                "Probability (0.0 to 1.0) that a rogue spawner generates with a valuable chest loot table.",
+            .name(text("group.worldgen"))
+            .description(OptionDescription.of(text("group.worldgen.desc")))
+            .option(serverFloat("option.spawner_value_chance",
                 defaults.spawnerValueChance, () -> server.spawnerValueChance, v -> server.spawnerValueChance = v, 0.0F, 1.0F, 0.01F, editable, notice))
-            .option(serverBool("WorldGen Debug Logging",
-                "Logs coordinates whenever an Apotheosis boss dungeon or rogue spawner generates.",
+            .option(serverBool("option.world_gen_debug",
                 defaults.worldGenDebug, () -> server.worldGenDebug, v -> server.worldGenDebug = v, editable, notice))
             .build();
 
         OptionGroup wandererGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Wandering Trader"))
-            .description(OptionDescription.of(Component.literal("Overworld Wandering Trader spawn chances, underground spawning, and lifetime.")))
-            .option(serverBool("Underground Wandering Trader",
-                "Allows Wandering Traders to attempt spawning underground near cave-exploring players.",
+            .name(text("group.wanderer"))
+            .description(OptionDescription.of(text("group.wanderer.desc")))
+            .option(serverBool("option.underground_trader",
                 defaults.undergroundTrader, () -> server.undergroundTrader, v -> server.undergroundTrader = v, editable, notice))
-            .option(serverInt("Wanderer Max Spawn Chance (%)",
-                "Maximum accumulated spawn probability ceiling used by WanderingTraderSpawner.",
+            .option(serverInt("option.wanderer_max_chance",
                 defaults.wandererMaxChance, () -> server.wandererMaxChance, v -> server.wandererMaxChance = v, 1, 100, 1, editable, notice))
-            .option(serverInt("Wanderer Spawn Roll Bound",
-                "Upper 1-in-N random bound when a Wandering Trader attempts to spawn (lower = more frequent).",
+            .option(serverInt("option.wanderer_rng_roll",
                 defaults.wandererRngRoll, () -> server.wandererRngRoll, v -> server.wandererRngRoll = v, 1, 100, 1, editable, notice))
-            .option(serverInt("Wanderer Despawn Delay (Ticks)",
-                "Initial despawn timer in ticks assigned to newly spawned Wandering Traders.",
+            .option(serverInt("option.wanderer_despawn_delay",
                 defaults.wandererDespawnDelay, () -> server.wandererDespawnDelay, v -> server.wandererDespawnDelay = v, 1200, 240000, 400, editable, notice))
             .build();
 
         ListOption<String> dimensionWhitelist = ListOption.<String>createBuilder()
-            .name(Component.literal("Generation Dimension Whitelist"))
+            .name(text("option.dimension_whitelist"))
             .description(OptionDescription.of(
-                Component.literal("Dimension IDs (e.g. 'minecraft:overworld') where boss dungeons and rogue spawners may generate."),
+                text("option.dimension_whitelist.desc"),
                 notice,
                 LIVE_IMPACT))
             .binding(List.copyOf(defaults.generationDimensionWhitelist),
@@ -287,8 +274,8 @@ public class ApotheosisConfigScreen {
             .build();
 
         return ConfigCategory.createBuilder()
-            .name(Component.literal("Gameplay: Worldgen & Wanderer"))
-            .tooltip(Component.literal("Server-authoritative dimension whitelists, dungeon chest odds, and Wandering Trader behavior."))
+            .name(text("category.worldgen"))
+            .tooltip(text("category.worldgen.desc"))
             .group(worldgenGroup)
             .group(wandererGroup)
             .group(dimensionWhitelist)
@@ -300,69 +287,52 @@ public class ApotheosisConfigScreen {
         boolean editable = !isRemote;
 
         OptionGroup spawnersGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Spawners"))
-            .description(OptionDescription.of(Component.literal("Silk Touch spawner harvesting, speed bounds, instability, and Capturing odds.")))
-            .option(serverInt("Silk Touch Harvest Level",
-                "Level of Silk Touch needed to harvest a spawner (-1 to disable, 0 for always).",
-                defaults.spawnerSilkLevel, () -> server.spawnerSilkLevel, v -> server.spawnerSilkLevel = v, -1, 10, 1, editable, notice))
-            .option(serverInt("Silk Touch Tool Damage",
-                "Durability damage dealt to a tool when harvesting a monster spawner.",
-                defaults.spawnerSilkDamage, () -> server.spawnerSilkDamage, v -> server.spawnerSilkDamage = v, 0, 10000, 25, editable, notice))
-            .option(serverBool("Spawners Drop Empty",
-                "If true, harvested spawners clear their stored entity type upon drop.",
+            .name(text("group.spawners"))
+            .description(OptionDescription.of(text("group.spawners.desc")))
+            .option(serverInt("option.spawner_silk_level",
+                defaults.spawnerSilkLevel, () -> server.spawnerSilkLevel, v -> server.spawnerSilkLevel = v, -1, 127, 1, editable, notice))
+            .option(serverInt("option.spawner_silk_damage",
+                defaults.spawnerSilkDamage, () -> server.spawnerSilkDamage, v -> server.spawnerSilkDamage = v, 0, 100000, 1, editable, notice))
+            .option(serverBool("option.spawners_drop_empty",
                 defaults.spawnersDropEmpty, () -> server.spawnersDropEmpty, v -> server.spawnersDropEmpty = v, editable, notice))
-            .option(serverInt("Entity Despawn Delay (Ticks)",
-                "Time in ticks spawner mobs are immune to despawning after spawning.",
+            .option(serverInt("option.entity_despawn_delay",
                 defaults.entityDespawnDelay, () -> server.entityDespawnDelay, v -> server.entityDespawnDelay = v, 0, 24000, 100, editable, notice))
-            .option(serverBool("Redstone Activation Control",
-                "Allows players to toggle spawner activation with redstone signals.",
+            .option(serverBool("option.spawner_redstone_control",
                 defaults.spawnerRedstoneControl, () -> server.spawnerRedstoneControl, v -> server.spawnerRedstoneControl = v, editable, notice))
-            .option(serverInt("Minimum Spawn Delay Floor",
-                "The absolute lowest spawn delay (in ticks) a spawner can be modified to reach.",
-                defaults.minSpawnDelayLimit, () -> server.minSpawnDelayLimit, v -> server.minSpawnDelayLimit = v, 0, 200, 5, editable, notice))
-            .option(serverInt("Maximum Spawn Delay Ceiling",
-                "The highest max spawn delay (in ticks) permitted after modifier applications.",
-                defaults.maxSpawnDelayLimit, () -> server.maxSpawnDelayLimit, v -> server.maxSpawnDelayLimit = v, 200, 5000, 50, editable, notice))
-            .option(serverInt("Spawner Instability Duration (Ticks)",
-                "Fuse duration before an unstable spawner detonates.",
+            .option(serverInt("option.min_spawn_delay_limit",
+                defaults.minSpawnDelayLimit, () -> server.minSpawnDelayLimit, v -> server.minSpawnDelayLimit = v, 0, 100000, 1, editable, notice))
+            .option(serverInt("option.max_spawn_delay_limit",
+                defaults.maxSpawnDelayLimit, () -> server.maxSpawnDelayLimit, v -> server.maxSpawnDelayLimit = v, 20, 100000, 1, editable, notice))
+            .option(serverInt("option.spawner_instability_duration_ticks",
                 defaults.spawnerInstabilityDurationTicks, () -> server.spawnerInstabilityDurationTicks, v -> server.spawnerInstabilityDurationTicks = v, 10, 1200, 10, editable, notice))
-            .option(serverFloat("Unstable Spawner Explosion Radius",
-                "Blast strength when an unstable spawner detonates.",
+            .option(serverFloat("option.spawner_instability_explosion_radius",
                 defaults.spawnerInstabilityExplosionRadius, () -> server.spawnerInstabilityExplosionRadius, v -> server.spawnerInstabilityExplosionRadius = v, 0.0F, 32.0F, 0.5F, editable, notice))
-            .option(serverInt("Unstable Spawner Mob Burst Count",
-                "Number of mobs burst-spawned when an unstable spawner detonates.",
+            .option(serverInt("option.spawner_unstable_mob_count",
                 defaults.spawnerUnstableMobCount, () -> server.spawnerUnstableMobCount, v -> server.spawnerUnstableMobCount = v, 0, 64, 1, editable, notice))
-            .option(serverFloat("Capturing Spawn Egg Chance Per Level",
-                "Baseline Capturing drop rate per enchantment level (0.005 = 0.5% per level).",
+            .option(serverFloat("option.capturing_drop_chance_per_level",
                 defaults.capturingDropChancePerLevel, () -> server.capturingDropChancePerLevel, v -> server.capturingDropChancePerLevel = v, 0.0F, 1.0F, 0.001F, editable, notice))
             .build();
 
         OptionGroup enchantingGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Enchanting & Anvil"))
-            .description(OptionDescription.of(Component.literal("Level caps, bookshelf detection range, anvil costs, and enchantment rules.")))
-            .option(serverInt("Maximum Enchantment Level Cap",
-                "The highest allowed level cap for any enchantment in the ecosystem.",
-                defaults.maxEnchantmentLevelLimit, () -> server.maxEnchantmentLevelLimit, v -> server.maxEnchantmentLevelLimit = v, 10, 255, 5, editable, notice))
-            .option(serverInt("Bookshelf Detection Range",
-                "Horizontal distance around the enchanting table searched for valid bookshelves.",
+            .name(text("group.enchanting"))
+            .description(OptionDescription.of(text("group.enchanting.desc")))
+            .option(serverInt("option.max_enchantment_level_limit",
+                defaults.maxEnchantmentLevelLimit, () -> server.maxEnchantmentLevelLimit, v -> server.maxEnchantmentLevelLimit = v, 1, 255, 1, editable, notice))
+            .option(serverInt("option.max_bookshelf_range",
                 defaults.maxBookshelfRange, () -> server.maxBookshelfRange, v -> server.maxBookshelfRange = v, 1, 5, 1, editable, notice))
-            .option(serverInt("Prismatic Web Curse Removal XP Cost",
-                "Experience level cost to strip curses from an item with a Prismatic Web in an anvil.",
+            .option(serverInt("option.prismatic_web_cost",
                 defaults.prismaticWebCost, () -> server.prismaticWebCost, v -> server.prismaticWebCost = v, 0, 255, 1, editable, notice))
-            .option(serverInt("Anvil Iron Block Repair XP Cost",
-                "Experience level cost to repair a Chipped or Damaged Anvil with an Iron Block.",
+            .option(serverInt("option.anvil_repair_xp_cost",
                 defaults.anvilRepairXpCost, () -> server.anvilRepairXpCost, v -> server.anvilRepairXpCost = v, 0, 255, 1, editable, notice))
-            .option(serverBool("Allow Trident Combat Enchantments",
-                "Allows Sharpness, Looting, and Piercing to be applied to Tridents.",
+            .option(serverBool("option.allow_trident_combat_enchantments",
                 defaults.allowTridentCombatEnchantments, () -> server.allowTridentCombatEnchantments, v -> server.allowTridentCombatEnchantments = v, editable, notice))
-            .option(serverInt("Chainsaw Breaks Per Tick",
-                "Maximum connected log blocks felled per chainsaw interval.",
+            .option(serverInt("option.chainsaw_breaks_per_tick",
                 defaults.chainsawBreaksPerTick, () -> server.chainsawBreaksPerTick, v -> server.chainsawBreaksPerTick = v, 1, 64, 1, editable, notice))
             .build();
 
         return ConfigCategory.createBuilder()
-            .name(Component.literal("Gameplay: Spawners & Enchanting"))
-            .tooltip(Component.literal("Server-authoritative spawner mechanics, enchanting limits, and anvil behaviors."))
+            .name(text("category.spawners_and_enchanting"))
+            .tooltip(text("category.spawners_and_enchanting.desc"))
             .group(spawnersGroup)
             .group(enchantingGroup)
             .build();
@@ -373,45 +343,44 @@ public class ApotheosisConfigScreen {
         boolean editable = !isRemote;
 
         OptionGroup defenseGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Armor, Toughness & Protection"))
-            .description(OptionDescription.of(Component.literal("Server-authoritative combat mitigation curves and bypass resistance caps.")))
-            .option(serverFloat("Negative Armor Factor",
-                "Damage amplification fraction per negative armor point.",
-                defaults.negativeArmorFactor, () -> server.negativeArmorFactor, v -> server.negativeArmorFactor = v, 0.0F, 0.1F, 0.005F, editable, notice))
-            .option(serverFloat("Protection Reduction Per Point",
-                "Damage reduction fraction gained per Protection point (default 0.025 = 2.5%).",
+            .name(text("group.defense"))
+            .description(OptionDescription.of(text("group.defense.desc")))
+            .option(serverString("option.protection_formula",
+                defaults.protectionFormula, () -> server.protectionFormula, v -> server.protectionFormula = v, editable, notice))
+            .option(serverString("option.armor_a_formula",
+                defaults.armorAFormula, () -> server.armorAFormula, v -> server.armorAFormula = v, editable, notice))
+            .option(serverString("option.armor_formula",
+                defaults.armorFormula, () -> server.armorFormula, v -> server.armorFormula = v, editable, notice))
+            .option(serverString("option.toughness_formula",
+                defaults.toughnessFormula, () -> server.toughnessFormula, v -> server.toughnessFormula = v, editable, notice))
+            .option(serverFloat("option.negative_armor_factor",
+                defaults.negativeArmorFactor, () -> server.negativeArmorFactor, v -> server.negativeArmorFactor = v, 0.0F, 1.0F, 0.005F, editable, notice))
+            .option(serverFloat("option.protection_factor_per_point",
                 defaults.protectionFactorPerPoint, () -> server.protectionFactorPerPoint, v -> server.protectionFactorPerPoint = v, 0.001F, 0.20F, 0.001F, editable, notice))
-            .option(serverFloat("Maximum Protection Cap",
-                "Upper cap on total damage reduction achievable via Protection points (default 0.85 = 85%).",
+            .option(serverFloat("option.protection_max_cap",
                 defaults.protectionMaxCap, () -> server.protectionMaxCap, v -> server.protectionMaxCap = v, 0.0F, 0.99F, 0.01F, editable, notice))
-            .option(serverFloat("Toughness Bypass Resist Per Point",
-                "Fraction of incoming armor pierce/shred resisted per point of Armor Toughness (default 0.02 = 2%).",
+            .option(serverFloat("option.toughness_bypass_resist_per_point",
                 defaults.toughnessBypassResistPerPoint, () -> server.toughnessBypassResistPerPoint, v -> server.toughnessBypassResistPerPoint = v, 0.0F, 0.20F, 0.005F, editable, notice))
-            .option(serverFloat("Maximum Toughness Bypass Resist Cap",
-                "Upper cap on how much armor bypass Armor Toughness can resist (default 0.60 = 60%).",
+            .option(serverFloat("option.toughness_max_bypass_resist",
                 defaults.toughnessMaxBypassResist, () -> server.toughnessMaxBypassResist, v -> server.toughnessMaxBypassResist = v, 0.0F, 1.0F, 0.01F, editable, notice))
             .build();
 
         OptionGroup offenseAndXpGroup = OptionGroup.createBuilder()
-            .name(Component.literal("Crits, Overheal & Experience"))
-            .description(OptionDescription.of(Component.literal("Critical strike scaling, overheal absorption caps, and Ancient Knowledge XP.")))
-            .option(serverFloat("Critical Damage Modifier Cap",
-                "Upper threshold multiplier cap on critical strike bonus damage.",
+            .name(text("group.offense_and_xp"))
+            .description(OptionDescription.of(text("group.offense_and_xp.desc")))
+            .option(serverFloat("option.crit_damage_modifier_cap",
                 defaults.critDamageModifierCap, () -> server.critDamageModifierCap, v -> server.critDamageModifierCap = v, 1.0F, 100.0F, 0.5F, editable, notice))
-            .option(serverFloat("Multi-Crit Degradation Factor",
-                "Multiplier applied to critical bonus damage on each chained crit tier above 100% Crit Chance.",
+            .option(serverFloat("option.multicrit_degradation_factor",
                 defaults.multicritDegradationFactor, () -> server.multicritDegradationFactor, v -> server.multicritDegradationFactor = v, 0.10F, 1.0F, 0.01F, editable, notice))
-            .option(serverFloat("Overheal Max Absorption Ratio",
-                "Maximum Overheal absorption shield as a fraction of the entity's max health (default 0.50 = 50%).",
+            .option(serverFloat("option.overheal_max_absorption_ratio",
                 defaults.overhealMaxAbsorptionRatio, () -> server.overhealMaxAbsorptionRatio, v -> server.overhealMaxAbsorptionRatio = v, 0.0F, 5.0F, 0.05F, editable, notice))
-            .option(serverFloat("Ancient Knowledge XP Multiplier",
-                "Experience Gained modifier per level of the Ancient Knowledge effect.",
-                defaults.knowledgeMultiplier, () -> server.knowledgeMultiplier, v -> server.knowledgeMultiplier = v, 1.0F, 50.0F, 0.5F, editable, notice))
+            .option(serverFloat("option.knowledge_multiplier",
+                defaults.knowledgeMultiplier, () -> server.knowledgeMultiplier, v -> server.knowledgeMultiplier = v, 1.0F, 1024.0F, 0.5F, editable, notice))
             .build();
 
         return ConfigCategory.createBuilder()
-            .name(Component.literal("Gameplay: Attributes & Combat"))
-            .tooltip(Component.literal("Server-authoritative combat math formulas, armor bypass curves, and multipliers."))
+            .name(text("category.attributes"))
+            .tooltip(text("category.attributes.desc"))
             .group(defenseGroup)
             .group(offenseAndXpGroup)
             .build();
@@ -422,85 +391,81 @@ public class ApotheosisConfigScreen {
         boolean editable = !isRemote;
 
         return ConfigCategory.createBuilder()
-            .name(Component.literal("Module Toggles"))
-            .tooltip(Component.literal("Enable or disable major ecosystem modules. Requires restart."))
-            .option(moduleToggle("Enable Apothic Spawners Module",
-                "Enables spawner stat modification, silk touch capture, and modifier items.",
+            .name(text("category.module_toggles"))
+            .tooltip(text("category.module_toggles.desc"))
+            .option(moduleToggle("option.enable_spawners",
                 defaults.enableSpawners, () -> server.enableSpawners, v -> server.enableSpawners = v, editable, notice))
-            .option(moduleToggle("Enable Apothic Attributes Module",
-                "Enables custom combat attributes, armor calculations, and attributes GUI mechanics.",
+            .option(moduleToggle("option.enable_attributes",
                 defaults.enableAttributes, () -> server.enableAttributes, v -> server.enableAttributes = v, editable, notice))
-            .option(moduleToggle("Enable Apothic Enchanting Module",
-                "Enables bookshelf table stats (Eterna, Quanta, Arcana) and high-tier level caps.",
+            .option(moduleToggle("option.enable_enchanting",
                 defaults.enableEnchanting, () -> server.enableEnchanting, v -> server.enableEnchanting = v, editable, notice))
-            .option(moduleToggle("Enable Apothic Adventure Module",
-                "Enables affix loot, sockets, gem drops, and boss combat mechanics.",
+            .option(moduleToggle("option.enable_adventure",
                 defaults.enableAdventure, () -> server.enableAdventure, v -> server.enableAdventure = v, editable, notice))
             .build();
     }
 
-    private static Option<Boolean> clientBool(String name, String desc, boolean def, Supplier<Boolean> get, Consumer<Boolean> set) {
+    private static Option<Boolean> clientBool(String key, boolean def, Supplier<Boolean> get, Consumer<Boolean> set) {
         return Option.<Boolean>createBuilder()
-            .name(Component.literal(name))
-            .description(OptionDescription.of(Component.literal(desc), LIVE_IMPACT))
+            .name(text(key))
+            .description(OptionDescription.of(text(key + ".desc"), LIVE_IMPACT))
             .binding(def, get, set)
             .controller(BooleanControllerBuilder::create)
             .build();
     }
 
-    private static Option<Integer> clientInt(String name, String desc, int def, Supplier<Integer> get, Consumer<Integer> set, int min, int max, int step) {
+    private static Option<Integer> clientInt(String key, int def, Supplier<Integer> get, Consumer<Integer> set, int min, int max, int step) {
         return Option.<Integer>createBuilder()
-            .name(Component.literal(name))
-            .description(OptionDescription.of(Component.literal(desc), LIVE_IMPACT))
+            .name(text(key))
+            .description(OptionDescription.of(text(key + ".desc"), LIVE_IMPACT))
             .binding(def, get, set)
             .controller(opt -> IntegerSliderControllerBuilder.create(opt).range(min, max).step(step))
             .build();
     }
 
-    private static Option<Boolean> serverBool(String name, String desc, boolean def, Supplier<Boolean> get, Consumer<Boolean> set, boolean editable, Component notice) {
+    private static Option<Boolean> serverBool(String key, boolean def, Supplier<Boolean> get, Consumer<Boolean> set, boolean editable, Component notice) {
         return Option.<Boolean>createBuilder()
-            .name(Component.literal(name))
-            .description(OptionDescription.of(Component.literal(desc), notice, LIVE_IMPACT))
+            .name(text(key))
+            .description(OptionDescription.of(text(key + ".desc"), notice, LIVE_IMPACT))
             .binding(def, get, set)
             .controller(BooleanControllerBuilder::create)
             .available(editable)
             .build();
     }
 
-    private static Option<Integer> serverInt(String name, String desc, int def, Supplier<Integer> get, Consumer<Integer> set, int min, int max, int step, boolean editable, Component notice) {
+    private static Option<Integer> serverInt(String key, int def, Supplier<Integer> get, Consumer<Integer> set, int min, int max, int step, boolean editable, Component notice) {
         return Option.<Integer>createBuilder()
-            .name(Component.literal(name))
-            .description(OptionDescription.of(Component.literal(desc), notice, LIVE_IMPACT))
+            .name(text(key))
+            .description(OptionDescription.of(text(key + ".desc"), notice, LIVE_IMPACT))
             .binding(def, get, set)
             .controller(opt -> IntegerSliderControllerBuilder.create(opt).range(min, max).step(step))
             .available(editable)
             .build();
     }
 
-    private static Option<Float> serverFloat(String name, String desc, float def, Supplier<Float> get, Consumer<Float> set, float min, float max, float step, boolean editable, Component notice) {
+    private static Option<Float> serverFloat(String key, float def, Supplier<Float> get, Consumer<Float> set, float min, float max, float step, boolean editable, Component notice) {
         return Option.<Float>createBuilder()
-            .name(Component.literal(name))
-            .description(OptionDescription.of(Component.literal(desc), notice, LIVE_IMPACT))
+            .name(text(key))
+            .description(OptionDescription.of(text(key + ".desc"), notice, LIVE_IMPACT))
             .binding(def, get, set)
             .controller(opt -> FloatSliderControllerBuilder.create(opt).range(min, max).step(step))
             .available(editable)
             .build();
     }
 
-    private static Option<String> serverString(String name, String desc, String def, Supplier<String> get, Consumer<String> set, boolean editable, Component notice) {
+    private static Option<String> serverString(String key, String def, Supplier<String> get, Consumer<String> set, boolean editable, Component notice) {
         return Option.<String>createBuilder()
-            .name(Component.literal(name))
-            .description(OptionDescription.of(Component.literal(desc), notice, LIVE_IMPACT))
+            .name(text(key))
+            .description(OptionDescription.of(text(key + ".desc"), notice, LIVE_IMPACT))
             .binding(def, get, set)
             .controller(StringControllerBuilder::create)
             .available(editable)
             .build();
     }
 
-    private static Option<Boolean> moduleToggle(String name, String desc, boolean def, Supplier<Boolean> get, Consumer<Boolean> set, boolean editable, Component notice) {
+    private static Option<Boolean> moduleToggle(String key, boolean def, Supplier<Boolean> get, Consumer<Boolean> set, boolean editable, Component notice) {
         return Option.<Boolean>createBuilder()
-            .name(Component.literal(name))
-            .description(OptionDescription.of(Component.literal(desc), notice, RESTART_IMPACT))
+            .name(text(key))
+            .description(OptionDescription.of(text(key + ".desc"), notice, RESTART_IMPACT))
             .binding(def, get, set)
             .controller(BooleanControllerBuilder::create)
             .flag(OptionFlag.GAME_RESTART)

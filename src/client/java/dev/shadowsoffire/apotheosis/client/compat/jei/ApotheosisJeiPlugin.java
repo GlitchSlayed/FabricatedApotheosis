@@ -20,6 +20,7 @@ import dev.shadowsoffire.apotheosis.client.compat.jei.StoneformingCategory.Stone
 import dev.shadowsoffire.apotheosis.client.mixin.AbstractContainerScreenAccessor;
 import dev.shadowsoffire.apotheosis.compat.enchanting.ApothicEnchantingCompat;
 import dev.shadowsoffire.apotheosis.compat.enchanting.CharmInfusionRecipe;
+import dev.shadowsoffire.apotheosis.config.ApotheosisConfig;
 import dev.shadowsoffire.apotheosis.recipe.MaliceRecipe;
 import dev.shadowsoffire.apotheosis.recipe.PotionCharmRecipe;
 import dev.shadowsoffire.apotheosis.recipe.SupremacyRecipe;
@@ -105,15 +106,20 @@ public class ApotheosisJeiPlugin implements IModPlugin {
                 }
             }
         }
-        registration.addIngredientInfo(Blocks.SPAWNER, Component.translatable("info.apoth_spawners.spawner"));
-        registration.addIngredientInfo(Apoth.Items.GEM_DUST.value(), Component.translatable("info.apotheosis.gem_dust"));
+        int silk = ApotheosisConfig.getServer().spawnerSilkLevel;
+        Component harvest = silk < 0 ? Component.translatable("info.apothic_spawners.spawner.no_silk")
+            : silk == 0 ? Component.translatable("info.apothic_spawners.spawner.always_drop")
+            : Component.translatable("info.apothic_spawners.spawner",
+                Component.translatable("enchantment.minecraft.silk_touch").append(" " + silk));
+        registration.addIngredientInfo(Blocks.SPAWNER, harvest);
+        registration.addIngredientInfo(Apoth.Items.GEM_DUST.value(), Component.translatable("item.apotheosis.gem_dust.desc"));
         registration.addIngredientInfo(Apoth.Items.SIGIL_OF_SOCKETING.value(), Component.translatable("info.apotheosis.socketing"));
-        registration.addIngredientInfo(Apoth.Items.SIGIL_OF_ENHANCEMENT.value(), Component.translatable("info.apotheosis.sigil_of_enhancement"));
+        registration.addIngredientInfo(Apoth.Items.SIGIL_OF_ENHANCEMENT.value(), Component.translatable("item.apotheosis.sigil_of_enhancement.desc"));
         registration.addIngredientInfo(Apoth.Items.SIGIL_OF_UNNAMING.value(), Component.translatable("info.apotheosis.unnaming"));
-        registration.addIngredientInfo(Apoth.Items.SIGIL_OF_WITHDRAWAL.value(), Component.translatable("info.apotheosis.withdrawal"));
+        registration.addIngredientInfo(Apoth.Items.SIGIL_OF_WITHDRAWAL.value(), Component.translatable("item.apotheosis.sigil_of_withdrawal.desc"));
         registration.addIngredientInfo(Ench.Items.LIBRARY.value(), Component.translatable("info.apothic_enchanting.library"));
-        registration.addIngredientInfo(Blocks.ENCHANTING_TABLE, Component.translatable("info.apothic_enchanting.enchanting_table"));
-        registration.addIngredientInfo(Ench.Blocks.APOTHIC_ENCHANTING_TABLE.value(), Component.translatable("info.apothic_enchanting.enchanting_table"));
+        registration.addIngredientInfo(Blocks.ENCHANTING_TABLE, Component.translatable("info.apothic_enchanting.enchanting"));
+        registration.addIngredientInfo(Ench.Blocks.APOTHIC_ENCHANTING_TABLE.value(), Component.translatable("info.apothic_enchanting.enchanting"));
     }
 
     @Override

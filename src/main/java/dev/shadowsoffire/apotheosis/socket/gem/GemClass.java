@@ -44,8 +44,9 @@ public record GemClass(String key, HolderSet<LootCategory> types) {
     }
 
     private static Either<GemClass, LootCategory> toEither(GemClass gc) {
-        if (gc.types.size() == 1) {
-            return Either.right(gc.types.iterator().next().value());
+        if (gc.types.size() == 1 && gc.types.unwrapKey().isEmpty()) {
+            LootCategory category = gc.types.iterator().next().value();
+            if (gc.key.equals(category.getKey().getPath())) return Either.right(category);
         }
         return Either.left(gc);
     }

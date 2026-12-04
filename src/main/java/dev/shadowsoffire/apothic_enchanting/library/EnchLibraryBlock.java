@@ -93,7 +93,7 @@ public class EnchLibraryBlock extends HorizontalDirectionalBlock implements Enti
     @Override
     public List<ItemStack> getDrops(BlockState state, LootParams.Builder ctx) {
         ItemStack s = new ItemStack(this);
-        BlockEntity te = ctx.getParameter(LootContextParams.BLOCK_ENTITY);
+        BlockEntity te = ctx.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
         if (te != null) {
             writeBlockEntityData(s, te, ctx.getLevel().registryAccess());
         }

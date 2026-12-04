@@ -3,7 +3,6 @@ package dev.shadowsoffire.apothic_enchanting.payloads;
 import java.util.List;
 
 import dev.shadowsoffire.apothic_enchanting.ApothicEnchanting;
-import dev.shadowsoffire.placebo.network.PayloadProvider;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -37,18 +36,4 @@ public record CluePayload(int slot, List<EnchantmentInstance> clues, boolean all
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
     }
-
-    public static class Provider implements PayloadProvider<CluePayload> {
-
-        @Override
-        public Type<CluePayload> getType() {
-            return TYPE;
-        }
-
-        @Override
-        public StreamCodec<? super RegistryFriendlyByteBuf, CluePayload> getCodec() {
-            return CODEC;
-        }
-    }
-
 }

@@ -44,7 +44,7 @@ public class GemCaseSelectButton extends AbstractButton {
             return;
         }
 
-        int count = this.screen.getMenu().getGemCount(slot.gem());
+        long count = this.screen.getMenu().getTotalGemCount(slot.gem());
         if (count == 0) {
             PipelinedRenderer.ghostFakeItem(gfx, slot.displayStack(), this.getX(), this.getY());
         }
@@ -69,7 +69,7 @@ public class GemCaseSelectButton extends AbstractButton {
         if (this.isHovered()) {
             gfx.fill(this.getX(), this.getY(), this.getX() + 16, this.getY() + 16, 0x40FFFFFF);
 
-            Component desc = Component.translatable(((GemItem) Apoth.Items.GEM.value()).getGemDescriptionId(slot.displayStack()));
+            Component desc = ((GemItem) Apoth.Items.GEM.value()).getGemName(slot.displayStack());
             gfx.setTooltipForNextFrame(mc.font, desc, mouseX, mouseY);
         }
     }

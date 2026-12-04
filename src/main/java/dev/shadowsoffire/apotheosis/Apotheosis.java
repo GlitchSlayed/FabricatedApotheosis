@@ -15,6 +15,8 @@ import dev.shadowsoffire.apotheosis.platform.PlatformHelper;
 import dev.shadowsoffire.apotheosis.spawners.SpawnersModule;
 import dev.shadowsoffire.placebo.network.PayloadHelper;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -37,9 +39,15 @@ public class Apotheosis implements ModInitializer {
         ApotheosisConfig.load();
 
         // 2. Initialize networking and sync listeners
-        PayloadHelper.registerPayload(new ApotheosisConfigPayload.Provider());
+        PayloadTypeRegistry.clientboundPlay().register(ApotheosisConfigPayload.TYPE, ApotheosisConfigPayload.CODEC);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             PayloadHelper.sendToPlayer(handler.player, new ApotheosisConfigPayload(ApotheosisConfig.getLocalServer()));
+        });
+
+        ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
+            if (success && (!server.isDedicatedServer() || ApotheosisConfig.reloadServerConfig())) {
+                ApotheosisConfig.broadcastServerConfig(server);
+            }
         });
 
         // 3. Initialize platform abstraction

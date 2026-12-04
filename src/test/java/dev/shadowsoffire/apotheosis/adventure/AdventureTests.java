@@ -70,16 +70,7 @@ public class AdventureTests {
             }
         }
 
-        var compMap = net.minecraft.core.component.DataComponentMap.builder()
-            .set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE, 64)
-            .build();
-        for (net.minecraft.world.item.Item item : net.minecraft.core.registries.BuiltInRegistries.ITEM) {
-            try {
-                item.builtInRegistryHolder().components();
-            } catch (Exception e) {
-                item.builtInRegistryHolder().bindComponents(compMap);
-            }
-        }
+        bindStackSizes();
 
         try {
             var unused = Apoth.BuiltInRegs.LOOT_CATEGORY_KEY;
@@ -103,11 +94,29 @@ public class AdventureTests {
             // Ignored in non-instrumented test JVM
         }
 
+        bindStackSizes();
+    }
+
+    /**
+     * Test classes share one JVM. Another class may have bound an empty component map first, which makes
+     * every stack look unstackable. Ensure MAX_STACK_SIZE is present without discarding other components.
+     */
+    private static void bindStackSizes() throws Exception {
+        var componentsField = net.minecraft.core.Holder.Reference.class.getDeclaredField("components");
+        componentsField.setAccessible(true);
+        var stackSize = net.minecraft.core.component.DataComponentMap.builder()
+            .set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE, 64)
+            .build();
         for (net.minecraft.world.item.Item item : net.minecraft.core.registries.BuiltInRegistries.ITEM) {
+            var holder = item.builtInRegistryHolder();
+            net.minecraft.core.component.DataComponentMap existing;
             try {
-                item.builtInRegistryHolder().components();
-            } catch (Exception e) {
-                item.builtInRegistryHolder().bindComponents(compMap);
+                existing = holder.components();
+            } catch (Exception missing) {
+                existing = net.minecraft.core.component.DataComponentMap.EMPTY;
+            }
+            if (!existing.has(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE)) {
+                componentsField.set(holder, net.minecraft.core.component.DataComponentMap.composite(existing, stackSize));
             }
         }
     }

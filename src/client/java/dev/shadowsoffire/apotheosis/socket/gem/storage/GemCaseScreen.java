@@ -271,7 +271,7 @@ public class GemCaseScreen extends AdventureContainerScreen<GemCaseMenu> impleme
     private void containerChanged() {
         this.data.clear();
         for (Gem gem : GemRegistry.INSTANCE.getValues()) {
-            var slot = new SafeSlot(gem, this.menu.getGemCount(gem), new ItemStack(Apoth.Items.GEM));
+            var slot = new SafeSlot(gem, this.menu.getTotalGemCount(gem), new ItemStack(Apoth.Items.GEM));
             GemItem.setGem(slot.displayStack, gem);
             GemItem.setPurity(slot.displayStack, Purity.NORMAL);
             this.data.add(slot);
@@ -356,5 +356,5 @@ public class GemCaseScreen extends AdventureContainerScreen<GemCaseMenu> impleme
         }
     }
 
-    static record SafeSlot(Gem gem, int count, ItemStack displayStack) {}
+    static record SafeSlot(Gem gem, long count, ItemStack displayStack) {}
 }

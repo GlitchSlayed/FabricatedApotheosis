@@ -2,6 +2,8 @@ package dev.shadowsoffire.apotheosis.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -78,5 +80,114 @@ public class ApotheosisConfigTest {
 
         assertEquals(4, ApotheosisConfig.getLocalServer().spawnerSilkLevel);
         assertFalse(ApotheosisConfig.getClient().bossHealthBarGlow);
+    }
+
+    @Test
+    public void testReloadPublishesOnlyValidSettings() throws IOException {
+        ServerConfig original = ApotheosisConfig.copyServer();
+        Path path = ApotheosisConfig.getServerFile().toPath();
+        try {
+            Files.writeString(path, """
+                {"schemaVersion":2,"upgradeSigilCost":7,"protectionFormula":"1 / (1 + protPoints)"}
+                """);
+            assertTrue(ApotheosisConfig.reloadServerConfig());
+            ServerConfig accepted = ApotheosisConfig.getServer();
+            assertEquals(7, dev.shadowsoffire.apotheosis.AdventureConfig.upgradeSigilCost);
+            assertEquals(0.25F, dev.shadowsoffire.apotheosis.attributes.api.ALCombatRules.getProtDamageReduction(3F));
+            assertEquals(ServerConfig.CURRENT_SCHEMA_VERSION, accepted.schemaVersion);
+
+            for (String invalid : java.util.List.of("{", "null", "{\"upgradeSigilCost\":99}",
+                "{\"enableAdventure\":\"yes\"}", "{\"schemaVersion\":999}", "{\"armorFormula\":\"" + " ".repeat(32768) + "\"}", "{\"armorFormula\":\"unknown + 1\"}")) {
+                Files.writeString(path, invalid);
+                assertFalse(ApotheosisConfig.reloadServerConfig());
+                assertSame(accepted, ApotheosisConfig.getServer());
+                assertEquals(invalid, Files.readString(path));
+                assertEquals(7, dev.shadowsoffire.apotheosis.AdventureConfig.upgradeSigilCost);
+            }
+
+            Files.writeString(path, "{\"upgradeSigilCost\":4}");
+            assertTrue(ApotheosisConfig.reloadServerConfig());
+            assertEquals(4, dev.shadowsoffire.apotheosis.AdventureConfig.upgradeSigilCost);
+        } finally {
+            ApotheosisConfig.saveServerDraft(original);
+        }
+    }
+
+    @Test
+    public void testRestartRecoveryAndFutureSchema() throws IOException {
+        Path path = ApotheosisConfig.getServerFile().toPath();
+        String valid = "{\"schemaVersion\":3,\"upgradeSigilCost\":7}";
+        Files.writeString(path, valid);
+        assertTrue(ApotheosisConfig.reloadServerConfig());
+        Files.writeString(path, "{broken");
+        ApotheosisConfig.load();
+        assertEquals(7, ApotheosisConfig.getServer().upgradeSigilCost);
+        assertEquals("{broken", Files.readString(path));
+        Files.writeString(path, valid.replace("7", "5"));
+        assertTrue(ApotheosisConfig.reloadServerConfig());
+        assertEquals(5, ApotheosisConfig.getServer().upgradeSigilCost);
+        String future = "{\"schemaVersion\":999,\"newOption\":true}";
+        Files.writeString(path, future);
+        assertThrows(IllegalStateException.class, ApotheosisConfig::load);
+        assertEquals(future, Files.readString(path));
+        Files.writeString(path, valid);
+        Path client = ApotheosisConfig.getClientFile().toPath();
+        Files.writeString(client, future);
+        assertThrows(IllegalStateException.class, ApotheosisConfig::load);
+        assertEquals(future, Files.readString(client));
+    }
+
+    @Test
+    public void testLegacyImportOnlyFillsMissingFiles() throws IOException {
+        var legacy = Files.createDirectories(ApotheosisConfig.getLegacyDir().toPath()).resolve("pack.cfg");
+        Files.writeString(legacy, "I:Spawner Silk Level=6\nB:Enable Equipment Comparisons=false\n");
+        var server = ApotheosisConfig.getServerFile().toPath();
+        Files.writeString(server, "{\"schemaVersion\":3,\"spawnerSilkLevel\":4}");
+        ApotheosisConfig.load();
+        assertEquals(4, ApotheosisConfig.getLocalServer().spawnerSilkLevel);
+        assertFalse(ApotheosisConfig.getClient().enableEquipmentCompare);
+        Files.writeString(legacy, "I:Spawner Silk Level=2\nB:Enable Equipment Comparisons=true\n");
+        ApotheosisConfig.load();
+        assertEquals(4, ApotheosisConfig.getLocalServer().spawnerSilkLevel);
+        assertFalse(ApotheosisConfig.getClient().enableEquipmentCompare);
+    }
+
+    @Test
+    public void testStaleConfigDraftCannotOverwriteReload() throws IOException {
+        Path file = ApotheosisConfig.getServerFile().toPath();
+        Files.writeString(file, "{\"schemaVersion\":3,\"upgradeSigilCost\":4}");
+        assertTrue(ApotheosisConfig.reloadServerConfig());
+        var original = ApotheosisConfig.copyServer();
+        var draft = ApotheosisConfig.copyServer(original);
+        draft.upgradeSigilCost = 5;
+        String newer = "{\"schemaVersion\":3,\"upgradeSigilCost\":6}";
+        Files.writeString(file, "{unfinished");
+        assertThrows(IOException.class, () -> ApotheosisConfig.saveServerDraft(draft, original));
+        assertEquals("{unfinished", Files.readString(file));
+        Files.writeString(file, newer);
+        assertThrows(IOException.class, () -> ApotheosisConfig.saveServerDraft(draft, original));
+        assertEquals(newer, Files.readString(file));
+        assertTrue(ApotheosisConfig.reloadServerConfig());
+        assertThrows(IOException.class, () -> ApotheosisConfig.saveServerDraft(draft, original));
+        assertEquals(newer, Files.readString(file));
+    }
+
+    @Test
+    public void testDraftIsolationAndRemoteSaveGuard() throws IOException {
+        ServerConfig original = ApotheosisConfig.getLocalServer();
+        ServerConfig draft = ApotheosisConfig.copyServer();
+        draft.generationDimensionWhitelist.clear();
+        draft.armorFormula = "unknown";
+        assertThrows(IllegalArgumentException.class, () -> ApotheosisConfig.saveServerDraft(draft));
+        assertSame(original, ApotheosisConfig.getLocalServer());
+        assertFalse(Files.exists(ApotheosisConfig.getServerFile().toPath()));
+
+        ApotheosisConfig.setRemoteServerConfig(new ServerConfig());
+        try {
+            assertThrows(IllegalStateException.class, () -> ApotheosisConfig.saveServerDraft(new ServerConfig()));
+            assertFalse(Files.exists(ApotheosisConfig.getServerFile().toPath()));
+        } finally {
+            ApotheosisConfig.clearRemoteServerConfig();
+        }
     }
 }

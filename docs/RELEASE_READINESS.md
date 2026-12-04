@@ -1,12 +1,16 @@
-# Release Readiness Report — `1.0.0-alpha.5`
+# Release Readiness Report — `1.0.0-alpha.6`
 
-- **Candidate Identity**: Fabricated Apotheosis `1.0.0-alpha.5`
+- **Candidate Identity**: Fabricated Apotheosis `1.0.0-alpha.6`
 - **Target Platform**: Minecraft 26.3 Fabric (Loom 1.17.21, Fabric Loader 0.19.5, Fabric API 0.161.0+26.3, Java 25)
-- **Primary Artifact**: `build/libs/fabricated-apotheosis-1.0.0-alpha.5.jar`
-- **Status**: **All 98/98 Mixin-Transformed Tests Passing; Server, OpenGL Dev & Vulkan Prism Client Verified (`1.0.0-alpha.5`)**
-- **Date**: 2026-11-18
+- **Primary Artifact**: `build/libs/fabricated-apotheosis-1.0.0-alpha.6.jar`
+- **Status**: **All 108/108 Mixin-Transformed Tests Passing; Dedicated Server Boot Verified; Release JARs Built (`1.0.0-alpha.6`). Live dev-client and multiplayer checks for this patch remain pending.**
+- **Date**: 2026-12-04
 
 ---
+
+## 0. `1.0.0-alpha.6` Addendum (2026-12-04)
+
+This candidate applies the December 2026 server-config, persistence, localization, and parity patch. `./gradlew --no-daemon test build` passes **108/108** tests in the Mixin-transformed Fabric test runtime with zero failures or skips, and packages `fabricated-apotheosis-1.0.0-alpha.6.jar` plus `-sources.jar`. A dedicated-server boot (`./gradlew --no-daemon runServer --args="--nogui"`) reached `Done (0.321s)!` with no mod errors. Two harness corrections accompany the patch: unkeyed synthetic enchantment holders remain deposit-eligible in memory but are not persisted, and the Adventure bootstrap restores `MAX_STACK_SIZE` when a previous test class bound an empty component map. Dev-client launch and multiplayer checks for this specific patch have not been run yet; the earlier `1.0.0-alpha.5` runtime evidence below remains historical.
 
 ## 1. Executive Summary & Scope Boundaries
 

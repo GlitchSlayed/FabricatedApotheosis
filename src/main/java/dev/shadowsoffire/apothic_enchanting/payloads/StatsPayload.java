@@ -2,7 +2,6 @@ package dev.shadowsoffire.apothic_enchanting.payloads;
 
 import dev.shadowsoffire.apothic_enchanting.ApothicEnchanting;
 import dev.shadowsoffire.apothic_enchanting.table.EnchantmentTableStats;
-import dev.shadowsoffire.placebo.network.PayloadProvider;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -17,18 +16,4 @@ public record StatsPayload(EnchantmentTableStats stats) implements CustomPacketP
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
     }
-
-    public static class Provider implements PayloadProvider<StatsPayload> {
-
-        @Override
-        public Type<StatsPayload> getType() {
-            return TYPE;
-        }
-
-        @Override
-        public StreamCodec<? super RegistryFriendlyByteBuf, StatsPayload> getCodec() {
-            return CODEC;
-        }
-    }
-
 }

@@ -205,7 +205,11 @@ public class DeferredHelper {
     }
 
     public Holder.Reference<Potion> singlePotion(String path, Supplier<net.minecraft.world.effect.MobEffectInstance> factory) {
-        return this.potion(path, () -> new Potion(path, factory.get()));
+        return this.potion(path, () -> {
+            var effect = factory.get();
+            String name = effect.getEffect().unwrapKey().orElseThrow().identifier().toLanguageKey();
+            return new Potion(name, effect);
+        });
     }
 
     public <T> Holder.Reference<DataComponentType<T>> dataComponent(String name, Consumer<DataComponentType.Builder<T>> builderConsumer) {

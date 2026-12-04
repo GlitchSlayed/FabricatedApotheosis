@@ -7,7 +7,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -21,9 +20,9 @@ import net.minecraft.resources.Identifier;
 public class ServerConfig {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Apotheosis/ServerConfig");
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson GSON = new Gson();
 
-    public static final int CURRENT_SCHEMA_VERSION = 2;
+    public static final int CURRENT_SCHEMA_VERSION = 3;
 
     public int schemaVersion = CURRENT_SCHEMA_VERSION;
 
@@ -64,6 +63,28 @@ public class ServerConfig {
     public float toughnessMaxBypassResist = 0.60F;
     public float overhealMaxAbsorptionRatio = 0.50F;
     public float multicritDegradationFactor = 0.85F;
+
+    public String protectionFormula = "";
+    public String armorAFormula = "";
+    public String armorFormula = "";
+    public String toughnessFormula = "";
+
+    public transient CombatFormula protectionExpression;
+    public transient CombatFormula armorAExpression;
+    public transient CombatFormula armorExpression;
+    public transient CombatFormula toughnessExpression;
+
+    // Compile local rules before publication. Remote formulas are descriptive strings on the client.
+    void prepareForActivation() {
+        // STRING_UTF8 has a 32767 UTF-16 code unit limit. Check before committing a config to disk or memory.
+        if (GSON.toJson(this).length() > Short.MAX_VALUE) {
+            throw new IllegalArgumentException("Server settings exceed the configuration packet size limit");
+        }
+        protectionExpression = CombatFormula.compile("protectionFormula", protectionFormula, "protPoints");
+        armorAExpression = CombatFormula.compile("armorAFormula", armorAFormula, "damage");
+        armorExpression = CombatFormula.compile("armorFormula", armorFormula, "a", "damage", "armor", "toughness");
+        toughnessExpression = CombatFormula.compile("toughnessFormula", toughnessFormula, "damage", "armor", "toughness");
+    }
 
     // --- Adventure, Bosses & Affixes Gameplay (LIVE) ---
     public int bossSpawnCooldown = 3600;

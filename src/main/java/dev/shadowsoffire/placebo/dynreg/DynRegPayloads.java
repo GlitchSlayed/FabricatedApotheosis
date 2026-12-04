@@ -85,8 +85,8 @@ public class DynRegPayloads {
                     try {
                         JsonElement json = JsonParser.parseString(msg.jsonString());
                         reg.acceptClientContent(msg.entryId(), json);
-                    } catch (Exception e) {
-                        Placebo.LOGGER.error("Failed to parse synced registry element {} in registry {}", msg.entryId(), msg.registryId(), e);
+                    } catch (RuntimeException e) {
+                        reg.rejectClientContent(msg.entryId(), e);
                     }
                 }
             }

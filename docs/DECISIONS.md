@@ -264,6 +264,10 @@
   - Keep item-atlas tile-entity models (`HAMMER_MODEL`, `STAR_CUBE_MODEL`) baked via `SimpleUnbakedExtraModel` + `createUnfilteredBlockStateModel` + `Sheets.cutoutItemSheet()` / `Sheets.translucentItemSheet()` instead of block-atlas `blockStateModel` helpers.
 - **Consequences**: Complete parity configurability across the entire ecosystem without hardcoding balance constants, clean remote-server safety, clean v1 -> v2 upgrades verified in live server/client boots, and zero item-atlas model rejection warnings on OpenGL or Vulkan backends.
 
+## ADR-021 — Server config activation and optional combat expressions
 
+Server schema 3 adds four optional EvalEx expressions using the existing bundled evaluator. Empty fields retain the combat rules used by schema 2. Loading and saving prepare a detached configuration before publication. Dedicated reload accepts the whole document or keeps the previous settings and leaves the rejected file in place. Connected clients receive the expression text for inspection. Gameplay evaluation belongs to the server.
 
+## ADR-022 — Retain unread storage records
 
+Write recognized workstation inventory entries using the vanilla 26.3 slot codec. Preserve undecodable entries under `apotheosis:unread_slots` and retry when the requisite registry entries or slots are available. Preserve conflicting rows with `conflict: true` for manual inspection. Automatically activating a second record for a previously occupied slot could duplicate its contents. Gem cases and enchantment libraries retain unread balances and protect those rows from deposits. Gem cases accept item variants whose components they can recreate from the stored gem ID and purity.

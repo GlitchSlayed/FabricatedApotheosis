@@ -26,7 +26,7 @@ import net.minecraft.world.level.WorldGenLevel;
 
 public class AdventureConfig {
 
-    public static final List<Identifier> DIM_WHITELIST = new ArrayList<>(List.of(Identifier.withDefaultNamespace("overworld")));
+    public static volatile List<Identifier> DIM_WHITELIST = List.of(Identifier.withDefaultNamespace("overworld"));
 
     // Boss Stats
     public static boolean curseBossItems = false;
@@ -93,14 +93,7 @@ public class AdventureConfig {
         bossGlowOnSpawn = c.getBoolean("Boss Glowing On Spawn", "bosses", bossGlowOnSpawn, "If true, bosses will glow when they spawn.\nServer-authoritative.");
 
         String[] dims = c.getStringList("Generation Dimension Whitelist", "worldgen", new String[] { "overworld" }, "The dimensions that Apotheosis's worldgen will generate in.\nServer-authoritative.");
-        DIM_WHITELIST.clear();
-        for (String s : dims) {
-            try {
-                DIM_WHITELIST.add(Identifier.parse(s.trim()));
-            } catch (IdentifierException e) {
-                Apotheosis.LOGGER.error("Invalid dim whitelist entry: {} will be ignored", s);
-            }
-        }
+        setGenerationDimensions(java.util.Arrays.asList(dims));
 
         spawnerValueChance = c.getFloat("Spawner Value Chance", "spawners", spawnerValueChance, 0, 1, "The chance that a Rogue Spawner has a \"valuable\" chest instead of a standard one. 0 = 0%, 1 = 100%\nServer-authoritative.");
         worldGenDebug = c.getBoolean("WorldGen Debug", "worldgen", worldGenDebug, "Whether to log world generation debug messages.\nServer-authoritative.");
@@ -120,6 +113,18 @@ public class AdventureConfig {
 
         enableManualWorldTierChanges = c.getBoolean("Enable Manual World Tier Changes", "world_tiers", enableManualWorldTierChanges,
             "If players can change their world tier manually in the World Tier Selection Screen.\nNote: Disabling this does NOT automatically change world tiers when unlocked. You will need to set that up yourself.\nServer-Authoritative.");
+    }
+
+    public static void setGenerationDimensions(List<String> dims) {
+        List<Identifier> next = new ArrayList<>();
+        for (String s : dims) {
+            try {
+                next.add(Identifier.parse(s.trim()));
+            } catch (IdentifierException e) {
+                Apotheosis.LOGGER.error("Invalid dim whitelist entry: {} will be ignored", s);
+            }
+        }
+        DIM_WHITELIST = List.copyOf(next);
     }
 
     public static boolean canGenerateIn(WorldGenLevel world) {
